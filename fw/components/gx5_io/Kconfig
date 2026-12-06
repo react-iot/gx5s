@@ -25,4 +25,11 @@ menu "GX5s motion wake (MPU-6050)"
         help
             Driving events are detected while ignition is on, from the gyro and
             accelerometer together (motion.h). An event must last 0.3 s.
+    config GX5_TURN_DEG
+        int "Report every turn from this change of heading (degrees, 0 = never)"
+        default 30
+        help
+            Harsh or not: `turn-left` / `turn-right` events with the angle, the
+            peak acceleration and a position taken at that moment, so the track
+            follows corners. Turns slower than 12 deg/s are not seen.
 endmenu

@@ -8,6 +8,8 @@
 //  3. Horizontal acceleration = accel - gravity, minus its vertical part.
 //     Yaw rate = gyro . up; positive = anticlockwise from above = left turn.
 //  4. Turns: yaw rate plus horizontal acceleration; side from the yaw sign.
+//     Those are the harsh ones. Every turn, harsh or not, is also reported when it ends
+//     with the change of heading (the yaw rate summed over it), from turn_deg up.
 //  5. Accelerate / brake need "forward". It is learned from turns: in a turn the
 //     car accelerates toward the inside, so that direction (flipped for right turns)
 //     is "left", and forward = left x up. Until then a straight-line event is
@@ -20,13 +22,15 @@
 #define GX5_MOT_HZ        50
 #define GX5_MOT_MIN_TICKS 15   // an event must last 0.3 s
 #define GX5_MOT_YAW_DPS   12   // above this the vehicle is turning
+#define GX5_MOT_GAP_TICKS 25   // a turn ends after 0.5 s without turning
 #define GX5_MOT_LEARN_MG  150  // turn acceleration worth learning from
 #define GX5_MOT_LEARNED   (50 * 250.0f) // about 1 s of solid turning (samples x mg)
 
-typedef enum { GX5_MOT_NONE, GX5_MOT_CALIBRATED, GX5_MOT_ACCEL, GX5_MOT_BRAKE, GX5_MOT_LEFT, GX5_MOT_RIGHT, GX5_MOT_HARSH } gx5_mot_ev_t;
+typedef enum { GX5_MOT_NONE, GX5_MOT_CALIBRATED, GX5_MOT_ACCEL, GX5_MOT_BRAKE, GX5_MOT_LEFT, GX5_MOT_RIGHT, GX5_MOT_HARSH, GX5_MOT_TURN } gx5_mot_ev_t;
 
 typedef struct {
     int accel_mg, brake_mg, turn_mg; // thresholds
+    int turn_deg;                    // report turns from this change of heading (0 = never)
 } gx5_mot_cfg_t;
 
 typedef struct {
@@ -38,6 +42,10 @@ typedef struct {
     float ah[3], yaw;      // filtered horizontal acceleration (mg) and yaw rate (deg/s)
     int kind, ticks;       // event in progress
     float peak;
+    float turn, tpeak;     // turn in progress: degrees so far (+ = left), peak acceleration
+    int gap;
+    float done, done_mg;   // finished turn waiting to be reported
+    int deg;               // GX5_MOT_TURN: its change of heading, + = left
 } gx5_mot_t;
 
 static inline float gx5_dot(const float a[3], const float b[3]) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
@@ -50,7 +58,7 @@ static inline void gx5_cross(const float a[3], const float b[3], float o[3])
 
 static inline const char *gx5_mot_name(gx5_mot_ev_t e)
 {
-    static const char *const n[] = {"none", "calibrated", "accel", "brake", "left", "right", "harsh"};
+    static const char *const n[] = {"none", "calibrated", "accel", "brake", "left", "right", "harsh", "turn"};
     return n[e];
 }
 
@@ -62,7 +70,8 @@ static inline void gx5_mot_reset(gx5_mot_t *m, const float left[3])
 }
 
 // Feed one sample (GX5_MOT_HZ per second): acc in mg, gyro in deg/s. Returns
-// GX5_MOT_CALIBRATED once, and a driving event when one ends (*peak_mg = its peak).
+// GX5_MOT_CALIBRATED once, and a driving event when one ends (*peak_mg = its peak;
+// for GX5_MOT_TURN m->deg is the change of heading).
 static inline gx5_mot_ev_t gx5_mot_step(gx5_mot_t *m, const gx5_mot_cfg_t *c, const float acc[3], const float gyro[3], int *peak_mg)
 {
     const float dt = 1.0f / GX5_MOT_HZ;
@@ -116,6 +125,19 @@ static inline gx5_mot_ev_t gx5_mot_step(gx5_mot_t *m, const gx5_mot_cfg_t *c, co
     if (turning && mag > GX5_MOT_LEARN_MG) // inside of the turn = left (yaw > 0) or right
         for (int i = 0; i < 3; i++) m->left[i] += m->yaw > 0 ? m->ah[i] : -m->ah[i];
 
+    if (turning && (m->turn == 0 || (m->turn > 0) == (m->yaw > 0))) {
+        m->turn += m->yaw * dt;
+        m->gap = 0;
+        if (mag > m->tpeak) m->tpeak = mag;
+    } else if (m->turn != 0 && (turning || ++m->gap >= GX5_MOT_GAP_TICKS)) { // the other way, or straight again
+        if (c->turn_deg > 0 && fabsf(m->turn) >= c->turn_deg) {
+            m->done = m->turn;
+            m->done_mg = m->tpeak;
+        }
+        m->turn = m->tpeak = 0;
+        m->gap = 0;
+    }
+
     int kind = GX5_MOT_NONE;
     float level = mag;
     if (turning) {
@@ -143,6 +165,12 @@ static inline gx5_mot_ev_t gx5_mot_step(gx5_mot_t *m, const gx5_mot_cfg_t *c, co
         m->kind = kind;
         m->ticks = 1;
         m->peak = level;
+    }
+    if (ended == GX5_MOT_NONE && m->done != 0) { // a harsh event ending on the same sample goes first
+        ended = GX5_MOT_TURN;
+        *peak_mg = (int)m->done_mg;
+        m->deg = (int)lroundf(m->done);
+        m->done = 0;
     }
     return ended;
 }
