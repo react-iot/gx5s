@@ -10,7 +10,9 @@ CONFIG_BOOTLOADER_SKIP_VALIDATE_IN_DEEP_SLEEP=y
 CONFIG_BOOTLOADER_LOG_LEVEL_WARN=y
 # on_event() formats JSON and drives I2C on the event task.
 CONFIG_ESP_SYSTEM_EVENT_TASK_STACK_SIZE=4096
-# Two OTA slots (partitions.csv).
+# Two OTA slots (partitions.csv). A new image is on trial until the application confirms
+# it (main.c, OTA); a crash or power cycle before that boots the previous one.
+CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y
 CONFIG_PARTITION_TABLE_CUSTOM=y
 CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
 # The ULP coprocessor watches the supply in deep sleep (main/ulp/vcc.S).

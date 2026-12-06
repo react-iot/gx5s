@@ -127,7 +127,7 @@ static volatile bool s_gyro_on;
 
 static void motion_task(void *arg)
 {
-    static const gx5_mot_cfg_t cfg = {CONFIG_GX5_HARSH_ACCEL_MG, CONFIG_GX5_HARSH_BRAKE_MG, CONFIG_GX5_HARSH_TURN_MG};
+    static const gx5_mot_cfg_t cfg = {CONFIG_GX5_HARSH_ACCEL_MG, CONFIG_GX5_HARSH_BRAKE_MG, CONFIG_GX5_HARSH_TURN_MG, CONFIG_GX5_TURN_DEG};
     static gx5_mot_t m;
     for (;;) {
         ulTaskNotifyTake(pdTRUE, portMAX_DELAY); // gyro switched on: calibrate again
@@ -141,6 +141,7 @@ static void motion_task(void *arg)
             ev.kind = gx5_mot_step(&m, &cfg, a, g, &peak);
             if (ev.kind != GX5_MOT_NONE) {
                 ev.mg = peak;
+                ev.deg = m.deg;
                 memcpy(s_left, m.left, sizeof s_left);
                 esp_event_post(GX5_EVENT, GX5_EV_MOTION, &ev, sizeof ev, 0);
             }

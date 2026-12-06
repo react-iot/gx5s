@@ -13,6 +13,21 @@ int main(void)
         assert(d >= 0 && d <= 40);
     }
 
+    // Temperature: same supply, node voltage as it moves with Vbe; corrected reading holds.
+    assert(gx5_vbe_at(605, 250, 2800) == 605 && gx5_vbe_at(605, 450, 2800) == 549 && gx5_vbe_at(605, 50, 2800) == 661);
+    for (int t = -200; t <= 800; t += 100) {
+        int vbe = gx5_vbe_at(605, t, 2800), node = (11890 * 30982L / 100 + vbe * 6592L) / 10000; // 12.19 V
+        assert(abs(gx5_vcc_node_to_mv(node, vbe) - 12190) < 40);
+    }
+
+    assert(gx5_ota_decide("0.2.1", "0.2.0", false, "", 0) == GX5_OTA_GO);
+    assert(gx5_ota_decide("0.2.1", "0.2.1", false, "", 0) == GX5_OTA_SAME);      // retained command after the update
+    assert(gx5_ota_decide("0.2.1", "0.2.0", true, "0.2.1", 1) == GX5_OTA_WAIT);  // never with ignition on
+    assert(gx5_ota_decide("0.2.1", "0.2.0", false, "0.2.1", 2) == GX5_OTA_GO);
+    assert(gx5_ota_decide("0.2.1", "0.2.0", false, "0.2.1", 3) == GX5_OTA_GAVE_UP);
+    assert(gx5_ota_decide("0.2.2", "0.2.0", false, "0.2.1", 3) == GX5_OTA_GO);   // another version: start counting again
+    assert(gx5_ota_decide("0.2.1", "0.2.1", true, "0.2.1", 3) == GX5_OTA_SAME);
+
     assert(gx5_reg_ok("+CEREG: 0,1"));
     assert(gx5_reg_ok("+CEREG: 2,5,\"1A2B\",\"01234567\",8"));
     assert(!gx5_reg_ok("+CEREG: 0,2"));

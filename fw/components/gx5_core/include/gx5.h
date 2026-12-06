@@ -59,6 +59,7 @@ enum {
 typedef struct {
     int kind; // gx5_mot_ev_t (motion.h)
     int mg;   // peak acceleration of the event
+    int deg;  // GX5_MOT_TURN: change of heading, + = left
 } gx5_motion_t;
 
 // Debug mode: {"debug":true} over MQTT or USB, kept in NVS. Adds the detail needed to

@@ -2,6 +2,7 @@
 // client (AT+QMT*). One task owns the UART; everything else talks to it via s_msgq.
 #include <stdio.h>
 #include <string.h>
+#include <time.h>
 #include "driver/gpio.h"
 #include "driver/uart.h"
 #include "esp_app_desc.h"
@@ -23,6 +24,7 @@
 // +QMTDISC: once took longer than 5 s on the bench (2026-11-17). Giving up early
 // leaves the session open and the late URC wakes the board right after it sleeps.
 #define DISC_MS  15000
+#define GPS_TIME_AHEAD_S 2 // GPS time must lead the clock by more than this to set it
 #define LINE_LEN 640 // +QMTRECV line: topic + a 511-byte payload
 #define AT(cmd)  at(cmd, NULL, NULL, NULL, 2000)
 #define STR_(x)  #x
@@ -31,8 +33,8 @@
 static const char *TAG = "modem";
 
 typedef struct {
-    enum { M_PUB, M_RI, M_STOP, M_RECONNECT, M_OTA } type; // M_OTA: version in data
-    bool retain;
+    enum { M_PUB, M_RI, M_STOP, M_RECONNECT, M_OTA, M_AT } type; // M_OTA: version in data; M_AT: command in data, awaited reply prefix in topic
+    bool retain, fix; // fix: add a fresh position to the payload
     char topic[96]; // queued M_PUB: subtopic only; the modem task adds device/<id>/<location>/
     char data[GX5_PUB_MAX];
 } msg_t;
@@ -99,16 +101,11 @@ static void urc(char *line)
     }
 }
 
-// GX5_MODEM_AT_LOG or debug mode: every command and reply line. Lines with credentials (broker login,
+// Debug mode: every command and reply line. Lines with credentials (broker login,
 // APN, a received MQTT message, which may be a provisioning message) lose their arguments.
-#ifdef CONFIG_GX5_MODEM_AT_LOG
-#define AT_LOG true
-#else
-#define AT_LOG false // only in debug mode
-#endif
 static void at_log(const char *dir, const char *s)
 {
-    if (!AT_LOG && !gx5_debug) return;
+    if (!gx5_debug) return;
     bool secret = strstr(s, "QMTCONN") || strstr(s, "QICSGP") || strstr(s, "QMTRECV");
     ESP_LOGI(TAG, "%s %.*s%s", dir, secret ? (int)strcspn(s, "=:") : (int)strlen(s), s, secret ? " ..." : "");
 }
@@ -316,7 +313,10 @@ static void refresh_fix(void)
         at("AT+QGPS?", "+QGPS:", line, NULL, 2000); // 1 = receiver running, just no fix yet
     }
     ESP_LOGI(TAG, "gnss %s", fix[0] ? fix + 1 : line[0] ? line : "no answer");
-    if (fix[0] && t) { // GPS time: the clocks follow every fix
+    // GPS time sets the clocks only when it is more than GPS_TIME_AHEAD_S ahead of them: a fix
+    // cached across modem sleep carries its old time, and a second of jitter is not worth an
+    // RTC write. Network time (sync_time) sets them unconditionally.
+    if (fix[0] && t > (long long)time(NULL) + GPS_TIME_AHEAD_S) {
         int64_t utc = t;
         esp_event_post(GX5_EVENT, GX5_EV_TIME, &utc, sizeof utc, 0);
     }
@@ -368,7 +368,7 @@ static void publish(const char *topic, const msg_t *m)
 // The modem downloads the image into its own file system (AT+QHTTPGET +
 // QHTTPREADFILE), then it is pulled across in 1 KB pieces (AT+QFREAD) and written
 // to the other app slot. Pulling keeps the UART from overrunning during flash writes.
-static volatile bool s_ota;
+static volatile bool s_ota, s_ota_cancel;
 
 // AT+QFREAD=<fh>,<n> -> "CONNECT <got>\r\n" <got raw bytes> "\r\nOK". Returns got, -1 on error.
 static int file_read(int fh, uint8_t *buf, int n)
@@ -401,6 +401,7 @@ static const char *ota(const char *ver)
     const char *why = NULL;
 
     if (!part) return "no-ota-slot";
+    s_ota_cancel = false;
     int n = snprintf(url, sizeof url, CONFIG_GX5_OTA_URL "/fw/" CONFIG_GX5_PRODUCT_ID "-%s.bin?id=%s&v=%s", ver, s_id, esp_app_get_description()->version);
     if (n >= (int)sizeof url) return "url-too-long";
     ESP_LOGI(TAG, "ota %s", url);
@@ -414,14 +415,18 @@ static const char *ota(const char *ver)
         return code == 404 ? "no-such-firmware" : "download-failed";
     }
     if (size <= 0 || size > (int)part->size) return "bad-size";
+    if (s_ota_cancel) return "cancelled";
     at("AT+QFDEL=\"ota.bin\"", NULL, NULL, NULL, 5000); // left over from a failed try; may fail
-    if (!at("AT+QHTTPREADFILE=\"ota.bin\",80", "+QHTTPREADFILE:", line, NULL, 900000) || gx5_last_int(line) != 0) return "download-failed";
+    if (at("AT+QFLDS=\"UFS\"", "+QFLDS:", line, NULL, 5000)) ESP_LOGI(TAG, "ota: modem storage %s, image %d", line, size);
+    if (!at("AT+QHTTPREADFILE=\"UFS:ota.bin\",80", "+QHTTPREADFILE:", line, NULL, 900000) || sscanf(line, "+QHTTPREADFILE: %d", &err) != 1 || err) return "download-failed"; // without "UFS:" this BG96 answers +CME ERROR: 730 (bench 2026-11-25)
     if (!at("AT+QFOPEN=\"ota.bin\",2", "+QFOPEN:", line, NULL, 5000) || sscanf(line, "+QFOPEN: %d", &fh) != 1) return "file-open-failed";
 
-    if (esp_ota_begin(part, size, &h) != ESP_OK) {
+    if (s_ota_cancel) {
+        why = "cancelled";
+    } else if (esp_ota_begin(part, size, &h) != ESP_OK) {
         why = "flash-begin-failed";
     } else {
-        while (done < size) {
+        while (done < size && !s_ota_cancel) {
             int got = file_read(fh, buf, size - done < (int)sizeof buf ? size - done : (int)sizeof buf);
             if (got <= 0 || esp_ota_write(h, buf, got) != ESP_OK) break;
             done += got;
@@ -429,7 +434,10 @@ static const char *ota(const char *ver)
         }
         if (done != size) {
             esp_ota_abort(h);
-            why = "transfer-failed";
+            why = s_ota_cancel ? "cancelled" : "transfer-failed";
+        } else if (s_ota_cancel) { // checked last: from here on it restarts
+            esp_ota_abort(h);
+            why = "cancelled";
         } else if (esp_ota_end(h) != ESP_OK) { // checks the image (magic, checksum, SHA-256)
             why = "bad-image";
         } else if (esp_ota_set_boot_partition(part) != ESP_OK) {
@@ -483,7 +491,17 @@ static void serve(void)
         } else if (m.type == M_PUB) {
             char topic[96];
             full_topic(topic, sizeof topic, m.topic);
+            char *end = m.fix ? strrchr(m.data, '}') : NULL;
+            if (end) { // ,"lat":.. goes in front of the closing brace; nothing without a fix or room
+                refresh_fix();
+                strcpy(end + gx5_gnss_fix(end, sizeof m.data - (end - m.data) - 1), "}");
+            }
             publish(topic, &m);
+        } else if (m.type == M_AT) {
+            char line[LINE_LEN] = "";
+            const char *data = m.topic + strlen(m.topic) + 1; // sent after CONNECT (AT+QHTTPURL)
+            bool ok = at(m.data, m.topic[0] ? m.topic : NULL, line, data[0] ? data : NULL, 120000);
+            ESP_LOGI(TAG, "at %s -> %s %s", m.data, ok ? "ok" : "failed", line);
         } else if (m.type == M_OTA) {
             char topic[96];
             msg_t r = {.type = M_PUB};
@@ -661,9 +679,9 @@ static void ri_isr(void *arg)
     if (woken) portYIELD_FROM_ISR();
 }
 
-bool gx5_mqtt_publish(const char *subtopic, const char *payload, bool retain)
+static bool queue_pub(const char *subtopic, const char *payload, bool retain, bool fix)
 {
-    msg_t m = {.type = M_PUB, .retain = retain};
+    msg_t m = {.type = M_PUB, .retain = retain, .fix = fix};
     if (!s_connected) return false;
     // Unprovisioned, only discovery/<id> may be published: each telemetry tick becomes
     // a repeat of the announcement (serve) and everything else is dropped.
@@ -672,8 +690,19 @@ bool gx5_mqtt_publish(const char *subtopic, const char *payload, bool retain)
     strlcpy(m.data, payload, sizeof m.data);
     return xQueueSend(s_msgq, &m, pdMS_TO_TICKS(2000)) == pdTRUE; // brief wait rides out a burst
 }
+bool gx5_mqtt_publish(const char *subtopic, const char *payload, bool retain) { return queue_pub(subtopic, payload, retain, false); }
+bool gx5_mqtt_publish_fix(const char *subtopic, const char *payload) { return queue_pub(subtopic, payload, false, true); }
 
 bool gx5_mqtt_provisioning(void) { return s_provisioning; }
+
+void gx5_modem_at(const char *cmd, const char *reply, const char *data)
+{
+    msg_t m = {.type = M_AT};
+    strlcpy(m.data, cmd, sizeof m.data);
+    size_t n = strlcpy(m.topic, reply, 24) + 1; // topic: reply, NUL, data
+    strlcpy(m.topic + (n > 24 ? 24 : n), data, sizeof m.topic - 24);
+    xQueueSend(s_msgq, &m, pdMS_TO_TICKS(1000));
+}
 
 void gx5_ota_start(const char *version)
 {
@@ -683,6 +712,7 @@ void gx5_ota_start(const char *version)
 }
 
 bool gx5_ota_busy(void) { return s_ota; }
+void gx5_ota_cancel(void) { s_ota_cancel = true; }
 
 void gx5_broker_set(const gx5_broker_t *b)
 {

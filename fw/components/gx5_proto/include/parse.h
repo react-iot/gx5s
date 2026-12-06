@@ -21,6 +21,14 @@ static inline int gx5_vcc_node_to_mv(int node_mv, int vbe_mv)
     return (int)vo + 300;
 }
 
+// Vbe at a board temperature (0.1 degC) from its value at 25 degC. tc_uv: fall in uV per
+// degC (GX5_VCC_VBE_TC_UV). Bench 2026-11-22..24, 12.15 V constant, 118 readings between
+// 30 and 40 degC on the IMU: the supply reading moved -60 mV/degC = 2.8 mV/degC of Vbe.
+static inline int gx5_vbe_at(int vbe25_mv, int temp_dc, int tc_uv)
+{
+    return vbe25_mv - (temp_dc - 250) * tc_uv / 10000;
+}
+
 // "+CEREG: <n>,<stat>[,...]" / "+CREG: ..." -> registered (home or roaming)?
 static inline bool gx5_reg_ok(const char *line)
 {
@@ -107,6 +115,19 @@ static inline bool gx5_ver_ok(const char *s)
 {
     size_t n = strspn(s, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-");
     return n && n < 16 && !s[n];
+}
+
+// What to do with a request to update to `want`. The request may be a retained message,
+// so it comes back on every connect: never while ignition is on, not when that version
+// is already running, and not after GX5_OTA_TRIES tries of the same version (a missing
+// image, a download that keeps failing, an image that was rolled back).
+#define GX5_OTA_TRIES 3
+enum { GX5_OTA_GO, GX5_OTA_SAME, GX5_OTA_WAIT, GX5_OTA_GAVE_UP };
+static inline int gx5_ota_decide(const char *want, const char *running, bool ign, const char *tried, int tries)
+{
+    if (!strcmp(want, running)) return GX5_OTA_SAME;
+    if (!strcmp(want, tried) && tries >= GX5_OTA_TRIES) return GX5_OTA_GAVE_UP;
+    return ign ? GX5_OTA_WAIT : GX5_OTA_GO;
 }
 
 // Provisioning PIN (proof of possession): the last three bytes of the device id as

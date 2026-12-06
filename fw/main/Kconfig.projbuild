@@ -45,14 +45,19 @@ menu "GX5s application"
                 with a healthy supply.
         config GX5_VCC_VBE_MV
             int "VCC sense calibration: Q4 base-emitter voltage (mV)"
-            default 605
+            default 631
             help
                 The supply is sensed through a divider loaded by transistor Q4,
                 so the reading depends on its Vbe. Measure the supply with a
                 meter: for every 21 mV the firmware reads high, raise this by
-                1 mV. 605 was measured on one board at room temperature.
-                Vbe falls about 2 mV per degC, so expect the reading to move
-                roughly -40 mV per degC (not compensated).
+                1 mV. This is the value at 25 degC; {"vcc_cal":..} replaces it.
+        config GX5_VCC_VBE_TC_UV
+            int "VCC sense: fall of Vbe with board temperature (uV per degC)"
+            default 2800
+            help
+                Readings are corrected with the IMU temperature. 2800 comes from
+                one board between 30 and 40 degC (the uncorrected reading moved
+                -60 mV per degC). 0 = no correction.
         config GX5_PROTECT_RECHECK_S
             int "Re-measure the supply every (s) while in PROTECT"
             default 1800

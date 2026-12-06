@@ -30,13 +30,13 @@ Status: accepted (2026-11-15)
    | RUN | 80 MHz + auto light sleep | MQTT connected | ignition on | — |
    | LINGER | same | MQTT connected | ignition off / timer or RI wake | — |
    | SLEEP | deep sleep | registered, `QSCLK=1`, GNSS off | linger or connect timeout expired | ignition wire or CAN traffic (ext0), RI or motion (ext1), heartbeat timer |
-   | HIBERNATE | deep sleep | radio off (`CFUN=0`), `QSCLK=1`, GNSS off | as SLEEP, when `GX5_HIBERNATE=y` | ignition wire or CAN traffic (ext0), motion (ext1), heartbeat timer |
+   | HIBERNATE | deep sleep | radio off (`CFUN=0`), `QSCLK=1`, GNSS off | as SLEEP, when the `psm` setting is `hibernate` | ignition wire or CAN traffic (ext0), motion (ext1), heartbeat timer |
    | PROTECT | deep sleep | radio off (`CFUN=0`), `QSCLK=1`, GNSS off | supply below cutoff | ignition (only if off), recheck timer |
 
    In all sleep states the regulator is in power-save mode, the charger is off and
    the harness feed is off, so the board lives on its LiPo and draws ~0.15 mA from
    the vehicle (11.4 mA with feed and normal mode left on). The feed stays on
-   (6.6 mA) only when the LiPo is below `GX5_BAT_MIN_MV` or missing: with neither
+   (6.6 mA) only when the LiPo is below the `bat_min_mv` setting or missing: with neither
    supply the MCU would brown out, the buck enable would float back on and the board
    would reboot in a loop. Bench 2026-11-15: a modem URC (RI pulse) woke the board
    from SLEEP (`wake=modem`) and the modem answered at once. The battery-sense divider alone (R8 1K + R5 1.2K across the LiPo,
@@ -65,7 +65,14 @@ Status: accepted (2026-11-15)
      and has no light-load mode; with the feed off the harness draws 0.15 mA.
    - Before the radio-off sleep the firmware sets `AT+QCFG="ledmode",1`: in the default
      mode the net LED flashes every 2 s all through the sleep.
-   - `GX5_MODEM_AT_LOG=y` logs every modem command and reply (credentials cut).
+   - Debug mode logs every modem command and reply (credentials cut).
+   - **One image for every board.** `bat_min_mv`, `hib_mv` and `psm` (`sleep` or `hibernate`) are device settings
+     (`{"set":{...}}`, NVS keys `batmin`, `hibmv`, `psm`). A LiPo below `hib_mv` (default 3800) at
+     sleep forces hibernate, to spare the vehicle battery (2026-11-27; car LiPo fell 3494 -> 3301 mV
+     in six hours of SLEEP with the feed threshold at 3500), like the calibration, debug mode and the
+     vehicle profile; `GX5_BAT_MIN_MV` and `GX5_HIBERNATE` are only their defaults. Before
+     2026-11-26 the bench and the car needed separate builds, which OTA cannot serve
+     under one version number. `GX5_MODEM_AT_LOG` is gone: debug mode does the same.
 
 6. **Never drain the supply.** `VCC < GX5_VCC_CUTOFF_MV` for 3 consecutive samples
    (or once, on a wake with ignition off) forces PROTECT. Leaving PROTECT needs
@@ -84,7 +91,10 @@ Status: accepted (2026-11-15)
    ~0.4 V in that run (3787 mV at wake, 4167 mV seconds later), and the "keep the
    feed on" decision before sleep was made on the lifted value. Before sleep the
    charger is now stopped first (200 ms to settle, not measured); telemetry `bat_mv`
-   is the last charger-off reading, so it does not move while the LiPo charges.
+   is the last charger-off reading. Awake and charging, the charger pauses for the
+   same 200 ms every 300 s (`BAT_SAMPLE_S`) to refresh it, except during an update:
+   in the car (2026-12-06) `bat_mv` stayed at one value for a whole trip. Not yet run
+   on hardware; the pause is the condition that silenced the modem below.
    The charger stops only after the modem is parked: stopped before the last publish,
    with the LiPo at 3.4 V, the modem went silent (`AT+QMTPUB -> no response`, then
    `modem park timed out`; bench 2026-11-18). The same bench showed the supply reading
@@ -313,7 +323,15 @@ Status: accepted (2026-11-15)
     Q4; `gx5_vcc_node_to_mv` now models that circuit from the eFuse-calibrated ADC
     voltage, with Q4's Vbe as the per-board calibration (`GX5_VCC_VBE_MV`, 605 mV
     fitted to one board at one voltage). Not verified: other voltages, other boards,
-    and temperature (Vbe drift should move the reading about -40 mV/degC);
+    (temperature: see below);
+    Temperature, 2026-11-24: in a car the reading went from 12.1 V (calibrated at about
+    48 degC) to 13.2 V parked at 31 degC. Soak data at a constant 12.15 V (118 readings,
+    IMU 30 to 40 degC) gave -60 mV/degC, i.e. 2.8 mV/degC of Vbe. Readings are now
+    corrected with the IMU temperature (`gx5_vbe_at`, `GX5_VCC_VBE_TC_UV`), the stored
+    Vbe is the 25 degC value (NVS `vbe25`, default 631) and the boot-time PROTECT check
+    re-reads the supply once the IMU is up. Replayed over the same soak data the error
+    spread fell from 190 to 64 mV (worst -220 / +188). Not yet run on hardware, and
+    nothing measured below 30 or above 49 degC;
     SLEEP draws 0.15 mA from the harness (USB attached, so
     the LiPo's share is not measured).
 
@@ -332,6 +350,14 @@ Status: accepted (2026-11-15)
     - Events (`accel`, `brake`, `left`, `right`, `harsh`) must last 0.3 s and exceed
       `GX5_HARSH_ACCEL_MG` / `_BRAKE_MG` / `_TURN_MG` (300 / 400 / 400). They are logged
       and published to `device/<id>/<location>/event` as `{"ts","ev","mg"}`; not queued offline.
+    - Every turn (2026-11-24): an 11 minute drive gave one event, because only harsh
+      ones were reported. The yaw rate is now summed while it exceeds 12 deg/s; when the
+      turn ends (0.5 s straight, or turning the other way) and the change of heading is
+      at least `GX5_TURN_DEG` (30), `turn-left` / `turn-right` is published with `deg`,
+      peak `mg` and a position the modem is asked for just before sending
+      (`gx5_mqtt_publish_fix`), so the track follows corners between the once-a-minute
+      telemetry. Bends slower than 12 deg/s are not seen, the position is where the
+      turn ended, and turn events are dropped while offline. Not yet driven.
     - Host-tested with a simulated drive (`fw/test/test_motion.c`). On the bench only
       calibration and "no false events at rest" are checked: nothing has been driven.
 
@@ -363,11 +389,44 @@ Status: accepted (2026-11-15)
     (`esp_ota_end`) and booted. Pulling instead of streaming keeps the UART from
     overrunning while flash is written. The result goes to `event`
     (`{"ev":"ota","version","result"}`); the device stays awake until it is done.
+    Revised 2026-11-24 so the command can be a **retained message** (delivered on every
+    connect, i.e. at the next wake of a sleeping device):
+    - The firmware has a version (`fw/version.txt`, 0.2.0; before it was the git hash).
+      A request for the running version is ignored, so the retained command stops by
+      itself after the update. `latest` can never match: do not retain it.
+    - Never with ignition on. The request waits for ignition off; ignition coming on
+      cancels an update that has not restarted yet (`gx5_ota_cancel`; the modem's
+      download in progress still runs to its end, and nothing else is published
+      meanwhile) and that try is not counted. Not with the supply under the cutoff.
+    - Three tries per version (NVS `otav` / `otan`), then it is ignored until another
+      version is asked for: a missing image or a bad link must not cost a download on
+      every hourly wake.
+    - Rollback (`BOOTLOADER_APP_ROLLBACK_ENABLE`): a new image is on trial until it has
+      connected to a broker, then it publishes `{"ev":"ota","result":"confirmed"}`. A
+      crash or power cycle before that boots the previous image (bootloader). Going to
+      sleep without it also goes back, done by the application: with
+      `BOOTLOADER_SKIP_VALIDATE_IN_DEEP_SLEEP` a deep-sleep wake loads the same image
+      again without checking (`bootloader_utility_load_boot_image_from_deep_sleep`).
+      The bootloader is not replaced by an update or by `app-flash`; on a board with the
+      older bootloader only the application's part of this works.
     Limits: plain http and no signature, so whoever answers for the host can install
-    firmware; no rollback if the new image boots but misbehaves. Built and flashed,
-    boots from slot 0; **the update itself has never run** (needs a broker connection
-    and an image on the server). AT syntax taken from Quectel's HTTP(S) manual (BG96)
-    and FILE note (BG95 series).
+    firmware.
+    Bench 2026-11-25 (soak board, images on `ota.reactiot.com.au`, command over the USB
+    console): 0.2.1 to 0.2.2 downloaded in 69 s, copied to flash in 46 s, restarted and
+    was confirmed 7 s after boot; it stayed on 0.2.2 across a deep sleep; the same
+    request again started nothing; with ignition on the request waited and started at
+    ignition off; ignition on during the download gave `cancelled` and a new start at
+    ignition off. Two faults found on the way: this BG96 rejects
+    `AT+QHTTPREADFILE="ota.bin"` with `+CME ERROR: 730` and needs `"UFS:ota.bin"`
+    (Quectel's manual shows the plain form), and the result line `+QHTTPREADFILE: 0`
+    was read as a failure. Rollback, same day, with two
+    throwaway images: one that could not reach the broker restarted into 0.2.2 after
+    180 s awake (`did not connect, back to the previous firmware`); one that called
+    `abort()` at start was replaced by 0.2.2 at the next boot, 1 s later. Not tested:
+    the command as a retained broker message, three failed tries, a power cut during
+    the trial.
+    In debug mode the firmware takes raw modem commands on the USB console only:
+    `{"at":"AT+QFLDS='UFS'","reply":"+QFLDS:"}` (`'` stands for `"`).
 
 ## Not done (add when needed)
 

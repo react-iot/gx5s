@@ -15,6 +15,7 @@
 #include "esp_adc/adc_cali_scheme.h"
 #include "esp_app_desc.h"
 #include "esp_log.h"
+#include "esp_ota_ops.h"
 #include "esp_mac.h"
 #include "esp_pm.h"
 #include "esp_sleep.h"
@@ -61,6 +62,15 @@
 
 static const char *TAG = "gx5";
 
+// Per-board settings: {"set":{"bat_min_mv":5000,"psm":"hibernate"}}, kept in NVS. One image
+// serves every board; the build values are only the defaults.
+static bool s_hib = HIBERNATE; // "psm": "sleep" (modem registered) or "hibernate" (radio off)
+static int s_bat_min = CONFIG_GX5_BAT_MIN_MV;
+// "hib_mv": LiPo below this going to sleep -> hibernate whatever "psm" says, so a LiPo that is
+// not holding up stops paying for a registered modem and the vehicle battery is not asked to
+// top it up for that. 0 = never.
+static int s_hib_mv = 3800;
+
 static RTC_DATA_ATTR bool s_protect; // last sleep was PROTECT (survives deep sleep)
 static RTC_DATA_ATTR bool s_can_armed;    // last sleep had CAN traffic as its ext0 wake, not the ACC wire
 static RTC_DATA_ATTR uint8_t s_can_wakes; // CAN-traffic wakes in a row that did not lead to ignition
@@ -103,8 +113,20 @@ static int adc_mv(adc_channel_t ch)
 // The supply reading hangs on one transistor's Vbe, which differs from board to board:
 // 1 mV of it moves the result 21 mV. {"vcc_cal":{"mv":12340}} ("the supply is 12.34 V
 // right now") or {"vcc_cal":{"vbe_mv":563}} sets it; kept in NVS, GX5_VCC_VBE_MV until then.
+// Vbe also falls as the board warms (bench: -60 mV/degC on the reading), so the stored
+// value is for 25 degC and each reading is corrected with the IMU's temperature. Before
+// the IMU is up (first reading of a boot) the last temperature before sleep stands in.
 static int s_vbe = CONFIG_GX5_VCC_VBE_MV;
-static int vcc_mv(void) { return gx5_vcc_node_to_mv(adc_mv(ADC_CHANNEL_0), s_vbe); }
+static RTC_DATA_ATTR int s_temp_dc = 250;
+static int temp_dc(void)
+{
+    int mg[3], t, w[3];
+    if (gx5_imu_read(mg, &t, w)) s_temp_dc = t;
+    return s_temp_dc;
+}
+static int vcc_mv(void) { return gx5_vcc_node_to_mv(adc_mv(ADC_CHANNEL_0), gx5_vbe_at(s_vbe, temp_dc(), CONFIG_GX5_VCC_VBE_TC_UV)); }
+#define BAT_SAMPLE_S 300  // awake and charging: pause the charger this often for a resting reading
+#define BAT_SETTLE_MS 200 // ponytail: settling time after the charger stops is not measured; raise if bat reads high
 // LiPo voltage, measured only with the charger off: charging lifts the reading by
 // ~0.4 V (soak 2026-11-17), so while it charges this is the last resting value.
 static int bat_mv(void)
@@ -122,6 +144,7 @@ static bool supply_low(int mv)
 }
 
 static void store_telemetry(void);
+static void publish_telemetry(void);
 
 // Ignition, trip and VIN events must survive the seconds the modem needs after a wake
 // (the first "ign-on" in the car was sent 1 s after boot, 5 s before the broker was
@@ -146,6 +169,61 @@ static void flush_events(void)
     s_evn -= sent;
 }
 
+
+// ── OTA ─────────────────────────────────────────────────────────────────────
+// {"cmd":"ota","version":"0.2.1"}, also as a retained message: it then arrives on every
+// connect, so the decision is gx5_ota_decide(). Never with ignition on: the request
+// waits for ignition off, and ignition on stops an update that has not restarted yet.
+// A new image is on trial until it has reached a broker; if it sleeps without that it
+// goes back to the previous one. (A deep-sleep wake does not: the fast boot of
+// BOOTLOADER_SKIP_VALIDATE_IN_DEEP_SLEEP loads the same image again without looking.)
+static char s_ota_want[16], s_ota_run[16];
+static bool s_ota_trial;
+
+static void ota_tries(const char *ver, int n) // NVS: which version was tried, how often
+{
+    nvs_handle_t h;
+    if (nvs_open("gx5", NVS_READWRITE, &h) != ESP_OK) return;
+    nvs_set_str(h, "otav", ver);
+    nvs_set_u8(h, "otan", n);
+    nvs_commit(h);
+    nvs_close(h);
+}
+
+static void ota_try(void)
+{
+    char tried[16] = "";
+    uint8_t n = 0;
+    size_t len = sizeof tried;
+    nvs_handle_t h;
+    if (!s_ota_want[0] || !s_connected || gx5_ota_busy()) return;
+    if (nvs_open("gx5", NVS_READONLY, &h) == ESP_OK) {
+        if (nvs_get_str(h, "otav", tried, &len) != ESP_OK) tried[0] = '\0';
+        nvs_get_u8(h, "otan", &n);
+        nvs_close(h);
+    }
+    switch (gx5_ota_decide(s_ota_want, esp_app_get_description()->version, s_ign, tried, n)) {
+    case GX5_OTA_WAIT:
+        ESP_LOGI(TAG, "ota %s waits for ignition off", s_ota_want);
+        return; // keeps s_ota_want
+    case GX5_OTA_SAME:
+        GX5_DBG(TAG, "ota %s: already running", s_ota_want);
+        break;
+    case GX5_OTA_GAVE_UP:
+        ESP_LOGW(TAG, "ota %s: not tried again after %d failures", s_ota_want, n);
+        break;
+    default:
+        if (supply_low(vcc_mv())) {
+            ESP_LOGW(TAG, "ota %s: supply too low", s_ota_want);
+            break;
+        }
+        ota_tries(s_ota_want, strcmp(tried, s_ota_want) ? 1 : n + 1);
+        strcpy(s_ota_run, s_ota_want);
+        ESP_LOGI(TAG, "ota %s starts", s_ota_want);
+        gx5_ota_start(s_ota_want);
+    }
+    s_ota_want[0] = '\0';
+}
 
 // ── Sleep ───────────────────────────────────────────────────────────────────
 
@@ -240,11 +318,19 @@ static void vcc_watch(int rise_mv)
 static void deep_sleep(bool protect)
 {
     reset_window_close();
+    if (s_ota_trial) { // the new image never reached a broker: the previous one did
+        ESP_LOGE(TAG, "ota: %s did not connect, back to the previous firmware", esp_app_get_description()->version);
+        esp_ota_mark_app_invalid_rollback_and_reboot(); // returns only if there is nothing to go back to
+    }
+    // After a trip: what the vehicle answered since ignition off (the profile's "off"
+    // requests), e.g. its battery voltage with the alternator stopped.
+    if (s_was_on && s_connected && !protect) publish_telemetry();
     // Asleep the board lives on its LiPo and takes nothing from the harness: EXT-PWR
     // disables the 36V->5V buck (bench: 0.15 mA, against 11.4 mA with it left on).
     // Only a missing or flat LiPo keeps the buck on (6.6 mA): without either supply
     // the MCU browns out, the buck's enable floats back on and the board reboots in a loop.
-    bool off = protect || HIBERNATE; // modem powered down for this sleep
+    // The charger is still on here, so this is the last resting reading: up to BAT_SAMPLE_S old.
+    bool off = protect || s_hib || bat_mv() < s_hib_mv; // modem radio off for this sleep
     if (!s_connected && !protect) store_telemetry(); // an offline heartbeat still leaves a record
     flush_events();
     for (int i = 0; i < s_evn; i++) gx5_store_push(s_evq[i]); // never got out: keep them with the stored telemetry
@@ -257,9 +343,9 @@ static void deep_sleep(bool protect)
     // The charger stops only now, after the modem's last transmission: with it off first
     // and the LiPo at 3.4 V the modem stopped answering mid-publish (bench 2026-11-18).
     gx5_exp_set(GX5_EXP_CHRG_EN, s_chg = false); // asleep we take nothing: the charger alone drew ~200 mA at 12 V (bench)
-    vTaskDelay(pdMS_TO_TICKS(200)); // ponytail: settling time after the charger stops is not measured; raise if bat reads high here
+    vTaskDelay(pdMS_TO_TICKS(BAT_SETTLE_MS));
     int bat = bat_mv();
-    bool feed = bat < CONFIG_GX5_BAT_MIN_MV;
+    bool feed = bat < s_bat_min;
     ESP_LOGW(TAG, "%s: vcc=%d mV bat=%d mV ign=%d feed=%d", protect ? "PROTECT" : off ? "HIBERNATE" : "SLEEP", vcc_mv(), bat, s_ign, feed);
 
     gx5_exp_set(GX5_EXP_LED_SVR | GX5_EXP_LED_IG | GX5_EXP_LED_PWR, false);
@@ -470,6 +556,12 @@ static void set_ignition(bool on)
     ign_event(on);
     publish_telemetry();
     maybe_linger();
+    if (on && gx5_ota_busy()) { // not while driving: ask again at ignition off, and this try does not count
+        gx5_ota_cancel();
+        strcpy(s_ota_want, s_ota_run);
+        ota_tries(s_ota_run, 0);
+    }
+    ota_try();
 }
 
 static void on_event(void *arg, esp_event_base_t base, int32_t id, void *data)
@@ -513,8 +605,15 @@ static void on_event(void *arg, esp_event_base_t base, int32_t id, void *data)
         gx5_exp_set(GX5_EXP_LED_SVR, true);
         gx5_mqtt_publish("status/connected", gx5_mqtt_provisioning() ? "provisioning" : "online", true);
         flush_events();
+        if (s_ota_trial && esp_ota_mark_app_valid_cancel_rollback() == ESP_OK) {
+            char js[96];
+            s_ota_trial = false;
+            snprintf(js, sizeof js, "{\"ev\":\"ota\",\"version\":\"%.15s\",\"result\":\"confirmed\"}", esp_app_get_description()->version);
+            send_event(js);
+        }
         publish_telemetry();
         maybe_linger();
+        ota_try();
         break;
     case GX5_EV_MQTT_DISCONNECTED:
         s_connected = false;
@@ -567,26 +666,55 @@ static void on_event(void *arg, esp_event_base_t base, int32_t id, void *data)
             if (!gx5_json_str(m->data, "version", ver, sizeof ver) || (ver[0] && !gx5_ver_ok(ver))) {
                 ESP_LOGW(TAG, "ota: bad version");
             } else {
-                ESP_LOGI(TAG, "ota requested: %s", ver[0] ? ver : "latest");
-                gx5_ota_start(ver[0] ? ver : "latest");
+                strcpy(s_ota_want, ver[0] ? ver : "latest");
+                ota_try();
             }
+        } else if (gx5_debug && !strcmp(m->topic, "usb") && gx5_json_val(m->data, "at") && gx5_json_str(m->data, "at", ext, sizeof ext)) {
+            // debug mode, USB console only: {"at":"AT+QFLDS='UFS'","reply":"+QFLDS:"}; ' stands for "
+            char reply[24] = "", data[72] = "";
+            gx5_json_str(m->data, "reply", reply, sizeof reply);
+            gx5_json_str(m->data, "data", data, sizeof data);
+            for (char *q = ext; *q; q++) if (*q == '\'') *q = '"';
+            gx5_modem_at(ext, reply, data);
+        } else if ((cal = gx5_json_val(m->data, "set")) && *cal == '{') { // {"set":{}} just shows them
+            int bat = (int)gx5_json_num(cal, "bat_min_mv", s_bat_min);
+            nvs_handle_t h;
+            if (bat < 0 || bat > 5000) ESP_LOGW(TAG, "bat_min_mv %d refused: 0..5000", bat);
+            else s_bat_min = bat;
+            bat = (int)gx5_json_num(cal, "hib_mv", s_hib_mv);
+            if (bat < 0 || bat > 5000) ESP_LOGW(TAG, "hib_mv %d refused: 0..5000", bat);
+            else s_hib_mv = bat;
+            if (gx5_json_val(cal, "psm")) {
+                gx5_json_str(cal, "psm", ext, sizeof ext);
+                if (!strcmp(ext, "hibernate") || !strcmp(ext, "sleep")) s_hib = ext[0] == 'h';
+                else ESP_LOGW(TAG, "psm refused: sleep or hibernate");
+            }
+            if (nvs_open("gx5", NVS_READWRITE, &h) == ESP_OK) {
+                nvs_set_i32(h, "batmin", s_bat_min);
+                nvs_set_i32(h, "hibmv", s_hib_mv);
+                nvs_set_u8(h, "psm", s_hib);
+                nvs_commit(h);
+                nvs_close(h);
+            }
+            ESP_LOGI(TAG, "settings: bat_min_mv=%d hib_mv=%d psm=%s", s_bat_min, s_hib_mv, s_hib ? "hibernate" : "sleep");
         } else if ((cal = gx5_json_val(m->data, "vcc_cal")) && *cal == '{') {
             // "mv": what the supply really is at this moment (a meter at the plug, or the
             // vehicle's own reading); "vbe_mv": the calibration value itself.
             int node = adc_mv(ADC_CHANNEL_0), was = vcc_mv();
             double actual = gx5_json_num(cal, "mv", 0), vbe = gx5_json_num(cal, "vbe_mv", 0);
-            if (actual > 0) vbe = (node * 10000.0 - (actual - 300) * 309.82) / 6592; // gx5_vcc_node_to_mv() solved for Vbe
+            if (actual > 0) // gx5_vcc_node_to_mv() solved for Vbe, then taken back to 25 degC
+                vbe = (node * 10000.0 - (actual - 300) * 309.82) / 6592 + s_vbe - gx5_vbe_at(s_vbe, temp_dc(), CONFIG_GX5_VCC_VBE_TC_UV);
             if (vbe < 400 || vbe > 800) {
                 ESP_LOGW(TAG, "supply calibration refused: Vbe %d mV is not plausible", (int)vbe);
             } else {
                 nvs_handle_t h;
                 s_vbe = (int)(vbe + 0.5);
                 if (nvs_open("gx5", NVS_READWRITE, &h) == ESP_OK) {
-                    nvs_set_i32(h, "vbe", s_vbe);
+                    nvs_set_i32(h, "vbe25", s_vbe);
                     nvs_commit(h);
                     nvs_close(h);
                 }
-                ESP_LOGI(TAG, "supply calibration: Vbe %d mV, reading %d -> %d mV", s_vbe, was, vcc_mv());
+                ESP_LOGI(TAG, "supply calibration: Vbe %d mV at 25 degC, reading %d -> %d mV", s_vbe, was, vcc_mv());
             }
         } else if (gx5_json_val(m->data, "debug")) { // {"debug":true}
             nvs_handle_t h;
@@ -628,9 +756,15 @@ static void on_event(void *arg, esp_event_base_t base, int32_t id, void *data)
     case GX5_EV_MOTION: { // harsh acceleration, braking, left or right turn
         const gx5_motion_t *ev = data;
         char js[96];
-        ESP_LOGI(TAG, "motion %s %d mg", gx5_mot_name(ev->kind), ev->mg);
+        ESP_LOGI(TAG, "motion %s %d mg %d deg", gx5_mot_name(ev->kind), ev->mg, ev->deg);
         if (ev->kind == GX5_MOT_CALIBRATED) break;
         time_t now = time(NULL);
+        if (ev->kind == GX5_MOT_TURN) { // every turn, with a position taken now: the track follows corners
+            snprintf(js, sizeof js, "{\"ts\":%lld,\"ev\":\"turn-%s\",\"deg\":%d,\"mg\":%d}", now > 1700000000 ? (long long)now : 0LL,
+                     ev->deg > 0 ? "left" : "right", abs(ev->deg), ev->mg);
+            gx5_mqtt_publish_fix("event", js);
+            break;
+        }
         snprintf(js, sizeof js, "{\"ts\":%lld,\"ev\":\"%s\",\"mg\":%d}", now > 1700000000 ? (long long)now : 0LL, gx5_mot_name(ev->kind), ev->mg);
         gx5_mqtt_publish("event", js, false);
         break;
@@ -648,6 +782,16 @@ static void on_event(void *arg, esp_event_base_t base, int32_t id, void *data)
         if (mv < CONFIG_GX5_VCC_CUTOFF_MV) s_chg = false;
         else if (mv >= CONFIG_GX5_VCC_CUTOFF_MV + CONFIG_GX5_VCC_HYST_MV) s_chg = true;
         gx5_exp_set(GX5_EXP_CHRG_EN, s_chg);
+        // Every BAT_SAMPLE_S the charger pauses so bat_mv() gets a resting reading while awake.
+        // Not during an update: the modem went silent once with the charger off and a low LiPo.
+        static int since;
+        if (s_chg && !gx5_ota_busy() && (since += 5) >= BAT_SAMPLE_S) {
+            since = 0;
+            gx5_exp_set(GX5_EXP_CHRG_EN, s_chg = false);
+            vTaskDelay(pdMS_TO_TICKS(BAT_SETTLE_MS));
+            bat_mv();
+            gx5_exp_set(GX5_EXP_CHRG_EN, s_chg = true);
+        }
         GX5_DBG(TAG, "vcc=%d mV bat=%d mV chg=%d low=%d ign=%d can=%lu", mv, bat_mv(), s_chg, s_low_count, s_ign, (unsigned long)gx5_can_frames());
         if (s_igc.src == GX5_IGN_VCC) { // ignition = the alternator is charging
             // ponytail: sampled on this 5 s tick, so on/off lag by up to 5 s; give it its own timer if that matters
@@ -774,14 +918,21 @@ void app_main(void)
     if (err != ESP_OK) ESP_LOGE(TAG, "NVS unavailable: configuration will not persist");
     nvs_handle_t nvs;
     if (nvs_open("gx5", NVS_READONLY, &nvs) == ESP_OK) { // before the first supply reading: it decides PROTECT
-        uint8_t dbg = 0;
-        int32_t vbe = 0;
+        uint8_t dbg = 0, hib = s_hib;
+        int32_t vbe = 0, batmin = s_bat_min;
         nvs_get_u8(nvs, "dbg", &dbg);
         gx5_debug = dbg;
-        if (nvs_get_i32(nvs, "vbe", &vbe) == ESP_OK && vbe >= 400 && vbe <= 800) s_vbe = vbe;
+        nvs_get_u8(nvs, "psm", &hib);
+        s_hib = hib;
+        if (nvs_get_i32(nvs, "batmin", &batmin) == ESP_OK && batmin >= 0 && batmin <= 5000) s_bat_min = batmin;
+        if (nvs_get_i32(nvs, "hibmv", &batmin) == ESP_OK && batmin >= 0 && batmin <= 5000) s_hib_mv = batmin;
+        if (nvs_get_i32(nvs, "vbe25", &vbe) == ESP_OK && vbe >= 400 && vbe <= 800) s_vbe = vbe;
         nvs_close(nvs);
     }
 
+    esp_ota_img_states_t ota_st;
+    s_ota_trial = esp_ota_get_state_partition(esp_ota_get_running_partition(), &ota_st) == ESP_OK &&
+                  (ota_st == ESP_OTA_IMG_NEW || ota_st == ESP_OTA_IMG_PENDING_VERIFY);
     vTaskDelay(pdMS_TO_TICKS(300)); // regulator + ACC/VCC dividers settle
     s_ign = ignition();
     int mv = vcc_mv();
@@ -814,6 +965,7 @@ void app_main(void)
     // Supply low and nothing says the engine is about to charge it: (back) to
     // PROTECT at once. A wake with ignition on (maybe cranking) gets the 3-sample
     // monitor instead, unless it is only the periodic PROTECT recheck.
+    mv = vcc_mv(); // again, now with this boot's temperature
     if (supply_low(mv) && (!s_ign || (s_protect && (causes & BIT(ESP_SLEEP_WAKEUP_TIMER))))) deep_sleep(true);
 
     s_t_debounce = make_timer(GX5_EV_ACC_SETTLED);

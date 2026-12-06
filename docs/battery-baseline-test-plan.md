@@ -39,7 +39,7 @@ stay attached. Unplugging the cable woke the board for about 45 s (peak 162 mA),
 do not touch it during a run.
 
 Fixed for all runs: bench board `C4:DD:57:E0:9F:AF`, the modified modem card, same SIM,
-same antenna position, same LiPo, GNSS on, light sleep on, `GX5_MODEM_AT_LOG=n`
+same antenna position, same LiPo, GNSS on, light sleep on, debug mode off
 (the published numbers should be the shipping build, not the debug one).
 
 ## 2. Rig

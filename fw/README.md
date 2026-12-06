@@ -37,7 +37,7 @@ Components do not call each other; only `main` wires them together.
 |---|---|---|
 | `discovery/<mac>` (`<mac>` = device id `AA:BB:CC:DD:EE:FF`, factory MAC + 3) | device → bootstrap broker | `{"id":"<mac>","hw":"<product>","fw":"<ver>","reason":"unprovisioned"}` (or `broker-unreachable`) |
 | `device/<mac>/<loc>/status/connected` | device → broker, retained | `online`, `provisioning`, `sleep`, `hibernate`, `protect`, `offline` (last will) |
-| `device/<mac>/<loc>/event` | device → broker | `{"id","fw","reason":"broker-changed"}` or `broker-change-failed`; driving events `{"ts":…,"ev":"brake","mg":520}` (`accel`, `brake`, `left`, `right`, `harsh`) |
+| `device/<mac>/<loc>/event` | device → broker | `{"id","fw","reason":"broker-changed"}` or `broker-change-failed`; driving events `{"ts":…,"ev":"brake","mg":520}` (`accel`, `brake`, `left`, `right`, `harsh`); every turn of 30° or more (`GX5_TURN_DEG`) `{"ts":…,"ev":"turn-left","deg":87,"mg":210,"lat":…,"lon":…}` with a position taken at that moment |
 | `device/<mac>/<loc>/telemetry` | device → broker | `{"ts":1794745845,"ign":1,"vcc_mv":12850,"bat_mv":4100,"ext":1,"chg":0,"can":1532,"wake":"timer","up_s":42,"acc":[12,-30,1004],"temp":31.5,"gyro":[0.4,-1.2,0.1],"lat":-33.86785,"lon":151.20732,"kmh":48.6,"cog":113.48,"sat":9}` |
 | `device/<mac>/<loc>/can` | device → broker | changed CAN values: `{"ts":…,"obd":["7E8 01 0C 1AF8"]}` or `{"ts":…,"j1939":["FEEE 00 8C7DFFFFFFFFFFFF"]}` |
 | `device/<mac>/<loc>/ext` | device → broker | each line received on the external UART (harness SAT pins) |
@@ -73,6 +73,15 @@ Firmware update: `{"cmd":"ota","version":"1.4.2"}` (no version = `latest`) on a 
 The modem fetches `<GX5_OTA_URL>/fw/<hardware id>-<version>.bin` (default
 `http://ota.reactiot.com.au`), the device writes it to its second app slot, restarts and
 reports `{"ev":"ota","version":"…","result":"ok"}` (or the reason it failed) on `event`.
+Publish an image: copy `build/gx5s-base.bin` to the server's `fw/` directory as
+`riot-gx5s-<version.txt>.bin`. One image serves every board: what differs
+between boards is device settings (below), not build options.
+To update a sleeping device, publish the command **retained** on `device/<mac>` with an
+explicit version: it is delivered at the next wake, and ignored once that version runs
+(clear the retained message afterwards). The version is `fw/version.txt`. An update never
+starts with ignition on (it waits for ignition off) and is tried three times per version.
+After the restart the new firmware must reach a broker, then reports `"result":"confirmed"`;
+if it sleeps, crashes or loses power before that, the previous firmware comes back.
 
 The clock comes from the RTC at boot and is corrected from network time whenever the cell
 is up and from GPS time on every fix; all times are UTC.
@@ -83,9 +92,29 @@ The supply reading depends on one transistor per board and can be a volt out unt
 is calibrated. `{"vcc_cal":{"mv":12340}}` tells the device what the supply really is at
 that moment (a meter at the plug, or the vehicle's own voltage reading);
 `{"vcc_cal":{"vbe_mv":563}}` sets the underlying value directly. Kept across reboots.
+The reading is corrected for board temperature (IMU; `GX5_VCC_VBE_TC_UV`): uncorrected it
+moved -60 mV per degC on the bench. The stored value is for 25 degC, so a calibration can
+be done at any temperature. A value stored by firmware before this correction is ignored:
+calibrate again.
 Do it before relying on the low-supply protection (`GX5_VCC_CUTOFF_MV`, 11.0 V): an
 uncalibrated board in a 2021 Cerato read 11.1 V on a resting battery the car itself
 put at 12.0 V.
+
+## Device settings
+
+One image serves every board. What differs per board is sent as a command (MQTT or USB
+console) and kept across reboots; the menuconfig values are only the defaults.
+
+| Command | Default | Meaning |
+|---|---|---|
+| `{"set":{"bat_min_mv":3500}}` | `GX5_BAT_MIN_MV` | asleep, keep the harness feed on when the LiPo is below this (0..5000; 5000 = always on) |
+| `{"set":{"hib_mv":3800}}` | 3800 | going to sleep with the LiPo below this, hibernate whatever `psm` says (0..5000; 0 = never) |
+| `{"set":{"psm":"hibernate"}}` | `"sleep"` (`GX5_HIBERNATE`) | power-save mode with ignition off: `"sleep"` keeps the modem registered, `"hibernate"` switches its radio off |
+| `{"vcc_cal":{...}}` | `GX5_VCC_VBE_MV` | supply calibration (above) |
+| `{"debug":true}` | off | debug mode (below) |
+| vehicle profile | none | CAN (below) |
+
+`{"set":{}}` prints the current values on the console. Five fast power cycles erase all of it.
 
 ## Debug mode
 
@@ -126,7 +155,8 @@ one message each:
   on), `off` (awake after ignition off). Each has a mode — `off`, `listen` (never
   transmits), `obd2`, `j1939` (both acknowledge and transmit) — and a list of
   `[library entry, seconds]` pairs (0.1 s steps). As shipped: `on` listens, `pre` and
-  `off` keep the bus off.
+  `off` keep the bus off. What the `off` requests return is published once more just
+  before sleep, e.g. the vehicle's battery voltage with the engine stopped.
 - **`vehicle`** — name, bitrate, and where ignition comes from:
   `"acc"` the ACC wire (default); `"vcc"` supply voltage (`on_mv`, `off_mv`, `hold_s`);
   `"sig"` a decoded signal answered with at least `min` (no `min`: any answer);
@@ -189,7 +219,7 @@ blinks five times and the device announces itself for provisioning again.
 - **Ignition off** — connect, report, stay `GX5_LINGER_S`, then deep sleep with the modem still
   registered. Wakes on ignition, motion (MPU-6050), modem RI (e.g. an SMS) or every `GX5_HEARTBEAT_S`; commands
   sent meanwhile are queued by the broker (persistent session).
-- **Hibernate** (`GX5_HIBERNATE=y`, off by default) — as ignition off, but the modem radio is
+- **Hibernate** (`{"set":{"psm":"hibernate"}}`; the default is `"sleep"`) — as ignition off, but the modem radio is
   off while asleep: nothing can reach the device until ignition, motion or the heartbeat timer
   wakes it, and each wake registers again.
 - **Offline** — telemetry is queued on the SD NAND with an RTC timestamp and replayed when the broker is back.
@@ -198,8 +228,8 @@ blinks five times and the device announces itself for provisioning again.
 
 Sleep current depends on the modem card: an unmodified BG96 Mini PCIe card keeps the board at
 about 20 mA (12 V) asleep, a card with its USB-detect link removed at about 8.5 mA
-(`docs/adr/0001-base-firmware.md`, decision 5). `GX5_MODEM_AT_LOG=y` prints every modem command
-and reply for debugging.
+(`docs/adr/0001-base-firmware.md`, decision 5). Debug mode prints every modem command
+and reply.
 
 TLS is terminated in the modem: upload the broker CA once (`AT+QFUPL="cacert.pem",<size>`), or
 set `GX5_MQTT_TLS_SECLEVEL=0` for an unauthenticated (insecure) link while testing.

@@ -6,7 +6,7 @@
 
 static float R[3][3]; // sensor = R * vehicle
 static gx5_mot_t m;
-static const gx5_mot_cfg_t cfg = {.accel_mg = 300, .brake_mg = 400, .turn_mg = 400};
+static gx5_mot_cfg_t cfg = {.accel_mg = 300, .brake_mg = 400, .turn_mg = 400};
 static const float BIAS[3] = {-2.2f, 0.9f, -1.7f}; // gyro bias seen on the bench board
 static const float OFFS[3] = {40, -25, 160};       // accelerometer offset, sensor frame
 
@@ -88,6 +88,25 @@ int main(void)
     assert(drive(1.0f, 0, 0, 0, 0, NULL) == GX5_MOT_CALIBRATED);
     drive(1.5f, 380, 0, 0, 0, NULL);
     assert(drive(1, 0, 0, 0, 0, NULL) == GX5_MOT_ACCEL);
+
+    // Ordinary turns, by change of heading: 90 degrees left at 30 deg/s, 180 mg.
+    cfg.turn_deg = 30;
+    drive(3, 0, 0, 0, -4, NULL);                                       // off the hill first
+    drive(3, 0, 0, 0, 0, NULL);
+    drive(3, 0, 180, 30, 0, NULL);
+    assert(drive(1, 0, 0, 0, 0, &mg) == GX5_MOT_TURN && m.deg > 80 && m.deg <= 90 && mg > 150 && mg < 260);
+    drive(2, 0, -150, -40, 0, NULL);                                   // right, 80 degrees
+    assert(drive(1, 0, 0, 0, 0, NULL) == GX5_MOT_TURN && m.deg < -70 && m.deg >= -80);
+    drive(1, 0, 100, 20, 0, NULL);                                     // a lane change: 20 left,
+    assert(drive(1, 0, -100, -20, 0, NULL) == GX5_MOT_NONE);           // 20 right
+    assert(drive(1, 0, 0, 0, 0, NULL) == GX5_MOT_NONE);
+    drive(1.5f, 0, 150, 30, 0, NULL);                                  // S bend: each half on its own
+    assert(drive(1.5f, 0, -150, -30, 0, NULL) == GX5_MOT_TURN && m.deg > 38 && m.deg <= 45);
+    assert(drive(1, 0, 0, 0, 0, NULL) == GX5_MOT_TURN && m.deg < -35 && m.deg >= -45);
+    assert(drive(20, 0, 30, 5, 0, NULL) == GX5_MOT_NONE);              // a long bend: under the yaw rate
+    drive(2, 0, 500, 25, 0, NULL);                                     // harsh and a turn: both
+    assert(drive(0.3f, 0, 0, 0, 0, NULL) == GX5_MOT_LEFT);
+    assert(drive(1, 0, 0, 0, 0, NULL) == GX5_MOT_TURN && m.deg > 42 && m.deg <= 50);
 
     puts("ok");
     return 0;
