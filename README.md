@@ -12,7 +12,14 @@
 Documentation and bench tools for the **GX5s Logger Development Board** (board version `v2106200`), an ESP32-S based IoT/vehicle logger.
 
 <p align="center">
-  <img src="docs/assets/gx5s-device.png" alt="GX5s Logger in its enclosure" width="400">
+  <a href="https://reactiot.com.au/hardware/gx5-kit">
+    <img src="docs/assets/gx5s-device.png" alt="GX5s Logger in its enclosure" width="400">
+  </a>
+</p>
+
+<p align="center">
+  <a href="https://reactiot.com.au/hardware/gx5"><img src="https://img.shields.io/badge/Buy-GX5_Board-2ea44f?style=for-the-badge" alt="Buy the GX5 board"></a>
+  <a href="https://reactiot.com.au/hardware/gx5-kit"><img src="https://img.shields.io/badge/Buy-GX5_Kit-2ea44f?style=for-the-badge" alt="Buy the GX5 kit"></a>
 </p>
 
 ## Board at a glance
