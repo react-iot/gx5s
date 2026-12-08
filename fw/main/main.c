@@ -72,6 +72,8 @@ static int s_bat_min = CONFIG_GX5_BAT_MIN_MV;
 static int s_hib_mv = 3800;
 
 static RTC_DATA_ATTR bool s_protect; // last sleep was PROTECT (survives deep sleep)
+static RTC_DATA_ATTR int s_slp_bat;  // LiPo reading the last sleep's feed decision was made on; 0 = no sleep since power-on
+static RTC_DATA_ATTR bool s_slp_feed; // harness feed was left on for the last sleep
 static RTC_DATA_ATTR bool s_can_armed;    // last sleep had CAN traffic as its ext0 wake, not the ACC wire
 static RTC_DATA_ATTR uint8_t s_can_wakes; // CAN-traffic wakes in a row that did not lead to ignition
 static bool s_ign, s_connected, s_linger;
@@ -346,6 +348,7 @@ static void deep_sleep(bool protect)
     vTaskDelay(pdMS_TO_TICKS(BAT_SETTLE_MS));
     int bat = bat_mv();
     bool feed = bat < s_bat_min;
+    s_slp_bat = bat, s_slp_feed = feed; // reported in telemetry after the wake
     ESP_LOGW(TAG, "%s: vcc=%d mV bat=%d mV ign=%d feed=%d", protect ? "PROTECT" : off ? "HIBERNATE" : "SLEEP", vcc_mv(), bat, s_ign, feed);
 
     gx5_exp_set(GX5_EXP_LED_SVR | GX5_EXP_LED_IG | GX5_EXP_LED_PWR, false);
@@ -446,6 +449,7 @@ static void telemetry_json(char *js, size_t size)
              now > 1700000000 ? (long long)now : 0LL, s_ign, vcc_mv(), bat_mv(), gpio_get_level(GX5_PIN_VCC_INT) == 0, gx5_charging(),
              (unsigned long)gx5_can_frames(), s_wake, esp_timer_get_time() / 1000000);
     size_t n = strlen(js);
+    if (s_slp_bat) n += snprintf(js + n, size - n, ",\"slp_bat\":%d,\"feed\":%d", s_slp_bat, s_slp_feed);
     int mg[3], t, w[3];
     if (gx5_imu_read(mg, &t, w)) {
         n += snprintf(js + n, size - n, ",\"acc\":[%d,%d,%d],\"temp\":%d.%d", mg[0], mg[1], mg[2], t / 10, abs(t % 10));
