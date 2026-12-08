@@ -95,6 +95,10 @@ Status: accepted (2026-11-15)
    same 200 ms every 300 s (`BAT_SAMPLE_S`) to refresh it, except during an update:
    in the car (2026-12-06) `bat_mv` stayed at one value for a whole trip. Not yet run
    on hardware; the pause is the condition that silenced the modem below.
+   The reading the feed decision is made on is taken after the last publish, so it was
+   never reported: telemetry after a wake now carries it as `slp_bat` with the decision
+   as `feed` (0.2.8). In the car (2026-12-06/07, hibernate, `bat_min_mv` 3500) `bat_mv`
+   at wake fell to 3367 mV and the cause could not be read from the log.
    The charger stops only after the modem is parked: stopped before the last publish,
    with the LiPo at 3.4 V, the modem went silent (`AT+QMTPUB -> no response`, then
    `modem park timed out`; bench 2026-11-18). The same bench showed the supply reading
@@ -422,9 +426,11 @@ Status: accepted (2026-11-15)
     was read as a failure. Rollback, same day, with two
     throwaway images: one that could not reach the broker restarted into 0.2.2 after
     180 s awake (`did not connect, back to the previous firmware`); one that called
-    `abort()` at start was replaced by 0.2.2 at the next boot, 1 s later. Not tested:
-    the command as a retained broker message, three failed tries, a power cut during
-    the trial.
+    `abort()` at start was replaced by 0.2.2 at the next boot, 1 s later.
+    Car 2026-12-08, 0.2.6 to 0.2.8 by a retained command, device hibernating: published
+    12:55:48 (+0800), delivered at the next hourly wake (online 13:51:39), `ok` 75 s
+    later, restarted, `confirmed` at 13:52:58; the broker side then cleared the message.
+    Not tested: three failed tries, a power cut during the trial.
     In debug mode the firmware takes raw modem commands on the USB console only:
     `{"at":"AT+QFLDS='UFS'","reply":"+QFLDS:"}` (`'` stands for `"`).
 

@@ -44,7 +44,9 @@ Components do not call each other; only `main` wires them together.
 | `device/<mac>` and `location/<loc>` | broker → device, QoS 1 | `{"provision":{"pop":"14720943","broker":{"host":"…","port":8883,"user":"…","pass":"…","tls":true},"config":{"location":"0001","can":{"mode":"obd2","bitrate":500000}}}}` provisions; anything else is answered with telemetry |
 
 `bat_mv` is the LiPo at rest: it is read only while the charger is off, so during charging
-(`chg` 1) it holds the last value from before.
+(`chg` 1) it holds the last value from before. After a deep-sleep wake telemetry also carries
+`"slp_bat":3520,"feed":0`: the LiPo reading taken just before that sleep (charger stopped
+200 ms earlier) and whether the harness feed was left on for it (`slp_bat` below `bat_min_mv`).
 
 `<loc>` is the location id: `0000` until provisioning sets `config.location` (1-9 of
 `A-Z a-z 0-9 _ -`). A command sent to `location/<loc>` reaches every device at that location.
