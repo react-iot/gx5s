@@ -111,6 +111,10 @@ int main(void)
     assert(!gx5_fix_json("+QGPSLOC: 061951.0,,151.20732,0.7,62.2,2,113.48,48.6,26.2,151126,09", fix, sizeof fix, NULL));
     assert(!gx5_fix_json("+QGPSLOC: 061951.0,-33.86785,151.20732,0.7,62.2,2,113.48,48.6,26.2,151126,09", fix, 20, NULL));   // no room
     assert(!gx5_fix_json("+QGPSLOC", fix, sizeof fix, NULL));
+    // poor fixes as the car gave them while settling (coordinates made up): HDOP 4.0, then 1 satellite
+    assert(!gx5_fix_json("+QGPSLOC: 032659.0,-33.86785,151.20732,4.0,62.2,2,21.00,17.7,9.6,151226,01", fix, sizeof fix, NULL));
+    assert(!gx5_fix_json("+QGPSLOC: 032719.0,-33.86785,151.20732,1.7,62.2,2,21.00,16.7,9.0,151226,01", fix, sizeof fix, NULL));
+    assert(gx5_fix_json("+QGPSLOC: 032853.0,-33.86785,151.20732,3.9,62.2,2,21.00,19.7,10.6,151226,04", fix, sizeof fix, NULL));
 
     puts("ok");
     return 0;

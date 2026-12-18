@@ -74,6 +74,7 @@ static int s_hib_mv = 3800;
 static RTC_DATA_ATTR bool s_protect; // last sleep was PROTECT (survives deep sleep)
 static RTC_DATA_ATTR int s_slp_bat;  // LiPo reading the last sleep's feed decision was made on; 0 = no sleep since power-on
 static RTC_DATA_ATTR bool s_slp_feed; // harness feed was left on for the last sleep
+static RTC_DATA_ATTR bool s_slp_chg;  // charger was left on for the last sleep (parked top-up)
 static RTC_DATA_ATTR bool s_can_armed;    // last sleep had CAN traffic as its ext0 wake, not the ACC wire
 static RTC_DATA_ATTR uint8_t s_can_wakes; // CAN-traffic wakes in a row that did not lead to ignition
 static bool s_ign, s_connected, s_linger;
@@ -128,6 +129,10 @@ static int temp_dc(void)
 }
 static int vcc_mv(void) { return gx5_vcc_node_to_mv(adc_mv(ADC_CHANNEL_0), gx5_vbe_at(s_vbe, temp_dc(), CONFIG_GX5_VCC_VBE_TC_UV)); }
 #define BAT_SAMPLE_S 300  // awake and charging: pause the charger this often for a resting reading
+// Parked top-up: asleep with the harness feed on, the charger stays on while the LiPo is below
+// BAT_TOPUP_MV, the supply is healthy and the board is cool enough to charge a LiPo.
+#define BAT_TOPUP_MV 4100    // ponytail: read 200 ms after charging, so a little high; lower if it never stops
+#define BAT_TOPUP_MAX_DC 450 // 45.0 C board temperature; the charger's own TEMP pin is not wired (schematic sheet 5)
 #define BAT_SETTLE_MS 200 // ponytail: settling time after the charger stops is not measured; raise if bat reads high
 // LiPo voltage, measured only with the charger off: charging lifts the reading by
 // ~0.4 V (soak 2026-11-17), so while it charges this is the last resting value.
@@ -348,8 +353,11 @@ static void deep_sleep(bool protect)
     vTaskDelay(pdMS_TO_TICKS(BAT_SETTLE_MS));
     int bat = bat_mv();
     bool feed = bat < s_bat_min;
-    s_slp_bat = bat, s_slp_feed = feed; // reported in telemetry after the wake
-    ESP_LOGW(TAG, "%s: vcc=%d mV bat=%d mV ign=%d feed=%d", protect ? "PROTECT" : off ? "HIBERNATE" : "SLEEP", vcc_mv(), bat, s_ign, feed);
+    // Every wake decides again, so it ends at the first wake that reads the LiPo full or the supply low.
+    bool top = feed && !protect && bat < BAT_TOPUP_MV && s_temp_dc < BAT_TOPUP_MAX_DC && vcc_mv() >= CONFIG_GX5_VCC_CUTOFF_MV + CONFIG_GX5_VCC_HYST_MV;
+    s_slp_bat = bat, s_slp_feed = feed, s_slp_chg = top; // reported in telemetry after the wake
+    ESP_LOGW(TAG, "%s: vcc=%d mV bat=%d mV ign=%d feed=%d chg=%d", protect ? "PROTECT" : off ? "HIBERNATE" : "SLEEP", vcc_mv(), bat, s_ign, feed, top);
+    if (top) gx5_exp_set(GX5_EXP_CHRG_EN, true); // s_chg stays false: nothing reads the LiPo from here on
 
     gx5_exp_set(GX5_EXP_LED_SVR | GX5_EXP_LED_IG | GX5_EXP_LED_PWR, false);
 
@@ -449,7 +457,7 @@ static void telemetry_json(char *js, size_t size)
              now > 1700000000 ? (long long)now : 0LL, s_ign, vcc_mv(), bat_mv(), gpio_get_level(GX5_PIN_VCC_INT) == 0, gx5_charging(),
              (unsigned long)gx5_can_frames(), s_wake, esp_timer_get_time() / 1000000);
     size_t n = strlen(js);
-    if (s_slp_bat) n += snprintf(js + n, size - n, ",\"slp_bat\":%d,\"feed\":%d", s_slp_bat, s_slp_feed);
+    if (s_slp_bat) n += snprintf(js + n, size - n, ",\"slp_bat\":%d,\"feed\":%d,\"slp_chg\":%d", s_slp_bat, s_slp_feed, s_slp_chg);
     int mg[3], t, w[3];
     if (gx5_imu_read(mg, &t, w)) {
         n += snprintf(js + n, size - n, ",\"acc\":[%d,%d,%d],\"temp\":%d.%d", mg[0], mg[1], mg[2], t / 10, abs(t % 10));
@@ -501,6 +509,7 @@ static void apply_ignition(void)
     gx5_can_state(s_ign ? GX5_ST_ON : s_was_on ? GX5_ST_OFF : GX5_ST_PRE);
     if (s_ign && !s_vin_checked) gx5_can_vin_check(); // first ignition since a power loss
     gx5_imu_gyro(s_ign);
+    gx5_track(s_ign);
     esp_timer_stop(s_t_sleep);
     esp_timer_stop(s_t_telemetry);
     s_linger = false;
@@ -763,7 +772,8 @@ static void on_event(void *arg, esp_event_base_t base, int32_t id, void *data)
         ESP_LOGI(TAG, "motion %s %d mg %d deg", gx5_mot_name(ev->kind), ev->mg, ev->deg);
         if (ev->kind == GX5_MOT_CALIBRATED) break;
         time_t now = time(NULL);
-        if (ev->kind == GX5_MOT_TURN) { // every turn, with a position taken now: the track follows corners
+        if (ev->kind == GX5_MOT_TURN) {
+            if (gx5_track_turns()) break; // the GPS course reports it, from its start; this is for without
             snprintf(js, sizeof js, "{\"ts\":%lld,\"ev\":\"turn-%s\",\"deg\":%d,\"mg\":%d}", now > 1700000000 ? (long long)now : 0LL,
                      ev->deg > 0 ? "left" : "right", abs(ev->deg), ev->mg);
             gx5_mqtt_publish_fix("event", js);
@@ -948,7 +958,11 @@ void app_main(void)
     ESP_ERROR_CHECK(esp_event_loop_create_default());
     ESP_ERROR_CHECK(esp_event_handler_register(GX5_EVENT, ESP_EVENT_ANY_ID, on_event, NULL));
     ESP_ERROR_CHECK(gpio_install_isr_service(0));
-    gx5_i2c_init();
+    gx5_i2c_init(); // also stops a charger left on for the sleep
+    if (s_slp_chg) { // the boot reading above was taken while charging: take the resting one
+        vTaskDelay(pdMS_TO_TICKS(BAT_SETTLE_MS));
+        bat_mv();
+    }
     if (!strcmp(s_wake, "power-on")) { // not after a wake from sleep: list what is on the I2C bus (on-board + harness)
         char found[128];
         gx5_i2c_scan(found, sizeof found);
@@ -959,7 +973,7 @@ void app_main(void)
         vTaskDelay(pdMS_TO_TICKS(150));
     }
     gx5_ext_init();
-    gx5_modem_start(s_id);
+    gx5_modem_start(s_id, !strcmp(s_wake, "modem"));
     gx5_can_init();
     gx5_can_profile(&s_igc, &s_pre_s, &s_wake_vcc);
     if (s_igc.src != GX5_IGN_ACC) s_ign = false; // no ACC wire in this install: the profile's rule will tell

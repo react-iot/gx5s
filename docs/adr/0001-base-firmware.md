@@ -99,6 +99,18 @@ Status: accepted (2026-11-15)
    never reported: telemetry after a wake now carries it as `slp_bat` with the decision
    as `feed` (0.2.8). In the car (2026-12-06/07, hibernate, `bat_min_mv` 3500) `bat_mv`
    at wake fell to 3367 mV and the cause could not be read from the log.
+   **Parked top-up (0.2.9, 2026-12-08).** The first `slp_bat` from the car was 3520 mV
+   with `feed` 0, and 3362 mV at the wake 54 minutes later: the reading hovers at the
+   threshold, so the LiPo (1100 mAh) stays almost empty. Asleep it supplies ~38 mA
+   (unmodified modem card), a day parked is ~870 mAh, and the TP4056 (R27 2K on PROG,
+   schematic sheet 5: ~580 mA by its datasheet table, not measured) needs ~1.5 h awake
+   to put that back; a 27 minute drive raised it 3362 -> 3657 mV. So with the feed on
+   for the sleep (`bat_min_mv` above the LiPo, e.g. 5000) the charger now stays on
+   too while the LiPo reads below 4100 mV (`BAT_TOPUP_MV`), the supply is above
+   cutoff + hysteresis and the board is below 45 C (`BAT_TOPUP_MAX_DC`; the TP4056
+   TEMP pin is not wired). Each wake decides again; telemetry reports it as `slp_chg`.
+   The expander init at boot stops the charger before the supply is read for PROTECT.
+   Not checked: the supply-rise wake (`wake":"vcc"`) when the charge current tapers.
    The charger stops only after the modem is parked: stopped before the last publish,
    with the LiPo at 3.4 V, the modem went silent (`AT+QMTPUB -> no response`, then
    `modem park timed out`; bench 2026-11-18). The same bench showed the supply reading
@@ -112,6 +124,17 @@ Status: accepted (2026-11-15)
    one) the MCU slept between the modem's `OK` and its `+QMTPUB:`, lost that reply and
    every incoming message, declared the link dead and reconnected, which the broker
    logged as "Duplicate Client ID". With ignition on, CAN's lock hid it.
+   **Deep sleep (0.2.10):** an RI wake used to lose its reason: the URC text follows the
+   120 ms pulse while the MCU is still booting. This BG96 has no `urc/cache` (ERROR, car
+   2026-12-12), so for a registered sleep the pulse is set to 2 s (`RI_SLEEP_MS`); with
+   `urc/delay` the text then comes ~2.6 s after the pulse starts (measured on `+QMTPUB:`).
+   A boot with `wake":"modem"` reads the UART before sending anything and reports
+   `{"ev":"modem-wake","urc":…}`. First real one (car 2026-12-14 10:26): `"urc":"none"`,
+   after an earlier RI wake that spent 180 s without a network and whose text was lost
+   with the RAM. **0.2.11:** each entry is `<unix time> <urc or none>; +CEREG: ..;
+   +QNWINFO: ..; +QCSQ: ..`, asked before `bringup()` changes anything, and kept in RTC
+   memory so a wake that never connects reports on the next connection (entries joined
+   by ` | `, 240 bytes). Cause of these wakes still not known.
 8. **Provisioning.** The broker is not compiled in. Firmware carries only a
    *bootstrap* broker (menuconfig; default `mqtt.reactiot.com.au:1883`, no TLS, so the
    provisioning message and the credentials in it travel unencrypted). Selection each connect: candidate > stored (NVS
@@ -362,6 +385,28 @@ Status: accepted (2026-11-15)
       (`gx5_mqtt_publish_fix`), so the track follows corners between the once-a-minute
       telemetry. Bends slower than 12 deg/s are not seen, the position is where the
       turn ended, and turn events are dropped while offline. Not yet driven.
+    - **Track (0.2.11).** One fix a minute (telemetry) drew paths that cut every corner, and
+      that fix was the one read after the previous telemetry, so up to a minute old. With
+      ignition on the modem task now reads a fix every 2 s and keeps it when the heading
+      changed 15°, 200 m passed or 30 s went by (`track.h`, host-tested in
+      `fw/test/test_track.c`); kept points go out in batches on `track`. Thresholds are
+      guesses, not tuned on a drive yet. `GX5_PUB_MAX` 256 -> 320: 0.2.9's `slp_chg` left
+      no room for the position in driving telemetry (car 2026-12-12: 3 of 19 fixes).
+    - **First drive on 0.2.11 (car 2026-12-15, 13 min, 7.3 km):** 74 positions (53 track
+      points, typical gap 9 s, longest 35 s) against 9 and 22 on the same route before.
+      While the receiver settled after a cold start it reported 5-24 km/h parked; two such
+      points went out. **0.2.12:** a fix with HDOP >= 4 or fewer than 4 satellites is
+      refused in `gx5_fix_json` (thresholds from that drive's 342 fixes, see `parse.h`).
+    - **Turns from the GPS course (0.2.13).** The gyro event carries the position where the
+      turn ended, misses bends under 12 deg/s and reads low. With the 2 s fixes the course
+      is summed while it changes at least 4 deg/s one way (`gx5_turn_step`, `track.h`); the
+      event goes out 1-3 s after the turn with time, position and speed at its start, and
+      `dur_s` in place of `mg`. Below 8 km/h the course is noise, so the gyro event is still
+      sent when no moving fix came in the last 6 s (car parks, tunnels, cold start).
+      Replayed over the car's 2026-12-15 recording (68 min): 26 GPS turns of 30 degrees or
+      more; of the gyro's 22, 19 are among them, 2 went to the fallback and 1 fell at the
+      end of the recording. The rate threshold was chosen on the same recording (2 to 6
+      deg/s find the same 22 turns), and 0.2.13 has not been driven.
     - Host-tested with a simulated drive (`fw/test/test_motion.c`). On the bench only
       calibration and "no false events at rest" are checked: nothing has been driven.
 

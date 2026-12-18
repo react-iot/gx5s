@@ -68,7 +68,10 @@ typedef struct {
 extern bool gx5_debug;
 #define GX5_DBG(tag, fmt, ...) do { if (gx5_debug) ESP_LOGI(tag, "dbg " fmt, ##__VA_ARGS__); } while (0)
 
-#define GX5_PUB_MAX 256 // largest payload the device publishes
+// Largest payload the device publishes. Driving telemetry is ~200 bytes before its position
+// (~67): at 256 the position no longer fitted once slp_chg was added and was silently left
+// out (0.2.9, car 2026-12-12: 3 of 19 fixes on one trip).
+#define GX5_PUB_MAX 320
 
 typedef struct {
     char topic[64];

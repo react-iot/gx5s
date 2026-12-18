@@ -14,6 +14,7 @@ idf.py build flash monitor
 cc -Icomponents/gx5_proto/include test/test_parse.c -o test/test_parse && test/test_parse   # host checks
 cc -Icomponents/gx5_proto/include test/test_can.c -o test/test_can && test/test_can
 cc -Icomponents/gx5_proto/include test/test_motion.c -lm -o test/test_motion && test/test_motion
+cc -Icomponents/gx5_proto/include test/test_track.c -lm -o test/test_track && test/test_track
 ```
 
 ## Components
@@ -37,16 +38,19 @@ Components do not call each other; only `main` wires them together.
 |---|---|---|
 | `discovery/<mac>` (`<mac>` = device id `AA:BB:CC:DD:EE:FF`, factory MAC + 3) | device → bootstrap broker | `{"id":"<mac>","hw":"<product>","fw":"<ver>","reason":"unprovisioned"}` (or `broker-unreachable`) |
 | `device/<mac>/<loc>/status/connected` | device → broker, retained | `online`, `provisioning`, `sleep`, `hibernate`, `protect`, `offline` (last will) |
-| `device/<mac>/<loc>/event` | device → broker | `{"id","fw","reason":"broker-changed"}` or `broker-change-failed`; driving events `{"ts":…,"ev":"brake","mg":520}` (`accel`, `brake`, `left`, `right`, `harsh`); every turn of 30° or more (`GX5_TURN_DEG`) `{"ts":…,"ev":"turn-left","deg":87,"mg":210,"lat":…,"lon":…}` with a position taken at that moment |
+| `device/<mac>/<loc>/event` | device → broker | `{"id","fw","reason":"broker-changed"}` or `broker-change-failed`; driving events `{"ts":…,"ev":"brake","mg":520}` (`accel`, `brake`, `left`, `right`, `harsh`); every turn of 30° or more (`GX5_TURN_DEG`) `{"ts":…,"ev":"turn-left","deg":87,"dur_s":5,"lat":…,"lon":…,"kmh":30.1}` from the GPS course, with time, position and speed where the turn began (without usable fixes, from the gyro: `"mg"` instead of `"dur_s"`, and the position at its end); after a wake by the modem `{"ts":…,"ev":"modem-wake","urc":"1797215159 none; +CEREG: 0,1; +QNWINFO: 'CAT-M1','50501','LTE BAND 28',9410; +QCSQ: 'CAT-M1',-70,-98,150,-12"}`: when it woke, what the modem said to cause it (`none` if nothing came within 3.5 s), then its registration, cell and signal at that moment (`"` shown as `'`). A wake that never got online is reported on the next connection, entries joined by ` | ` |
 | `device/<mac>/<loc>/telemetry` | device → broker | `{"ts":1794745845,"ign":1,"vcc_mv":12850,"bat_mv":4100,"ext":1,"chg":0,"can":1532,"wake":"timer","up_s":42,"acc":[12,-30,1004],"temp":31.5,"gyro":[0.4,-1.2,0.1],"lat":-33.86785,"lon":151.20732,"kmh":48.6,"cog":113.48,"sat":9}` |
+| `device/<mac>/<loc>/track` | device → broker | ignition on: `{"pts":[[1797045493,-33.86785,151.20732,48,113],…]}`, each point `[ts, lat, lon, km/h, heading°]`. A GPS fix is read every 2 s and kept when the heading has changed 15°, 200 m have passed or 30 s have gone by (`track.h`); up to 7 points a message, sent at least every 30 s. Not stored while offline. A fix with HDOP 4 or more, or fewer than 4 satellites, is not used anywhere (`GX5_FIX_HDOP_MAX`, `GX5_FIX_SAT_MIN` in `parse.h`) |
 | `device/<mac>/<loc>/can` | device → broker | changed CAN values: `{"ts":…,"obd":["7E8 01 0C 1AF8"]}` or `{"ts":…,"j1939":["FEEE 00 8C7DFFFFFFFFFFFF"]}` |
 | `device/<mac>/<loc>/ext` | device → broker | each line received on the external UART (harness SAT pins) |
 | `device/<mac>` and `location/<loc>` | broker → device, QoS 1 | `{"provision":{"pop":"14720943","broker":{"host":"…","port":8883,"user":"…","pass":"…","tls":true},"config":{"location":"0001","can":{"mode":"obd2","bitrate":500000}}}}` provisions; anything else is answered with telemetry |
 
 `bat_mv` is the LiPo at rest: it is read only while the charger is off, so during charging
 (`chg` 1) it holds the last value from before. After a deep-sleep wake telemetry also carries
-`"slp_bat":3520,"feed":0`: the LiPo reading taken just before that sleep (charger stopped
-200 ms earlier) and whether the harness feed was left on for it (`slp_bat` below `bat_min_mv`).
+`"slp_bat":3520,"feed":0,"slp_chg":0`: the LiPo reading taken just before that sleep (charger
+stopped 200 ms earlier), whether the harness feed was left on for it (`slp_bat` below
+`bat_min_mv`) and whether the charger was left on too (parked top-up: feed on, LiPo below
+4100 mV, supply above cutoff + hysteresis, board below 45 °C).
 
 `<loc>` is the location id: `0000` until provisioning sets `config.location` (1-9 of
 `A-Z a-z 0-9 _ -`). A command sent to `location/<loc>` reaches every device at that location.
