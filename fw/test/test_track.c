@@ -101,6 +101,23 @@ int main(void)
     drive(4, 20, 15); // ignition off in the turn
     assert(turns == 5 && gx5_turn_step(&tn, NULL, 30, &o) && fabsf(o.deg - 60) < 2 && !gx5_turn_step(&tn, NULL, 30, &o));
 
+    drive(10, 40, 0); // a bad fix while braking: the course flips for one reading
+    p.cog = fmodf(p.cog + 180, 360);
+    drive(2, 14, 0);
+    p.cog = fmodf(p.cog + 180, 360);
+    drive(10, 40, 0);
+    assert(turns == 5 && !gx5_turn_step(&tn, NULL, 30, &o));
+
+    drive(4, 20, 0);
+    drive(4, 20, 15); // reception lost after the turn: sent once the polls without a fix add up
+    gx5_pt_t none = {.ts = p.ts};
+    int sent = 0;
+    for (int i = 0; i < 6 && !sent; i++) {
+        none.ts += 2;
+        sent = gx5_turn_step(&tn, &none, 30, &o) ? (int)(none.ts - p.ts) : 0;
+    }
+    assert(sent == 12 && fabsf(o.deg - 60) < 2);
+
     puts("ok");
     return 0;
 }

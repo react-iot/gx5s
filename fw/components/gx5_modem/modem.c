@@ -454,10 +454,9 @@ static void track_poll(void)
         refresh_fix(); // also keeps the position in the next telemetry fresh
         bool have = p.ts > 1700000000 && gx5_gnss_fix(fix, sizeof fix)
             && sscanf(fix, ",\"lat\":%lf,\"lon\":%lf,\"kmh\":%f,\"cog\":%f", &p.lat, &p.lon, &p.kmh, &p.cog) == 4;
-        if (have) {
-            if (p.kmh >= GX5_TRK_MIN_KMH) s_moved = xTaskGetTickCount();
-            track_turn(&p);
-        }
+        if (!have) p.kmh = 0; // no fix: counts as standing, so a finished turn is not held back
+        else if (p.kmh >= GX5_TRK_MIN_KMH) s_moved = xTaskGetTickCount();
+        track_turn(&p);
         if (have && gx5_trk_keep(&last, &p)) {
             int n = snprintf(pt, sizeof pt, "[%lld,%.5f,%.5f,%.0f,%.0f]", p.ts, p.lat, p.lon, p.kmh, gx5_cog_deg(p.cog));
             if (buf.data[0] && strlen(buf.data) + n + 4 > sizeof buf.data) { // no room for ",<pt>]}"

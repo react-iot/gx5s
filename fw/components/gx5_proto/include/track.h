@@ -54,6 +54,10 @@ static inline bool gx5_trk_keep(const gx5_pt_t *last, const gx5_pt_t *p)
 // Calibration: the car's drive of 2026-12-15 gave the same turns from 2 to 6 deg/s.
 #define GX5_TURN_DPS   4  // the course changes at least this fast in a turn
 #define GX5_TURN_GAP_S 10 // no moving fix for this long (standing, no reception): start over
+// Faster than this is a bad fix, not a turn. Car 2026-12-18: braking straight to a stop the
+// course read 96 -> 289 -> 114 (84 deg/s, reported as a 184 degree turn); the fastest real
+// change in two drives was 61 deg/s (a U-turn the gyro confirmed). One case: a thin margin.
+#define GX5_TURN_MAX_DPS 70
 
 typedef struct {
     gx5_pt_t start, end; // last fix before the turn, last one in it
@@ -65,7 +69,8 @@ typedef struct {
     gx5_turn_t cur; // turn in progress
 } gx5_turns_t;
 
-// Feed every fix in order; p = NULL when there will be no more. True when a turn of
+// Feed every fix in order, and a point with kmh 0 when a poll gave none; p = NULL when
+// there will be no more. True when a turn of
 // min_deg or more has ended (min_deg 0 = never): *out is that turn.
 static inline bool gx5_turn_step(gx5_turns_t *t, const gx5_pt_t *p, int min_deg, gx5_turn_t *out)
 {
@@ -73,6 +78,7 @@ static inline bool gx5_turn_step(gx5_turns_t *t, const gx5_pt_t *p, int min_deg,
     bool moving = p && p->kmh >= GX5_TRK_MIN_KMH, lost = dt < 0 || dt > GX5_TURN_GAP_S;
     if (!lost && (!moving || !dt)) return false; // slow: its course is noise, wait for the next
     float d = lost ? 0 : gx5_cog_diff(&t->prev, p);
+    if (!lost && fabsf(d) > GX5_TURN_MAX_DPS * (float)dt) lost = true, d = 0;
     bool turning = !lost && fabsf(d) >= GX5_TURN_DPS * (float)dt, done = false;
     if (t->cur.deg != 0 && (!turning || (d > 0) != (t->cur.deg > 0))) { // straight, the other way, or lost
         done = min_deg > 0 && fabsf(t->cur.deg) >= min_deg;

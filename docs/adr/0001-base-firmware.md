@@ -406,7 +406,16 @@ Status: accepted (2026-11-15)
       Replayed over the car's 2026-12-15 recording (68 min): 26 GPS turns of 30 degrees or
       more; of the gyro's 22, 19 are among them, 2 went to the fallback and 1 fell at the
       end of the recording. The rate threshold was chosen on the same recording (2 to 6
-      deg/s find the same 22 turns), and 0.2.13 has not been driven.
+      deg/s find the same 22 turns).
+      **Driven 2026-12-18 (two trips, the second recorded, 59 min):** all 16 gyro turns
+      were covered, 15 by a GPS event and 1 by the fallback (no fix, 1 satellite); none was
+      reported twice. Typical delay after the turn 4 s. Two faults, fixed in **0.2.14**:
+      braking straight to a stop, one fix had its course flipped (96 -> 289 -> 114) and a
+      184 degree turn was reported, so a change over 70 deg/s (`GX5_TURN_MAX_DPS`) now
+      counts as a bad fix (fastest real one: 61 deg/s, one case each side); and a turn
+      followed by refused fixes waited 62 s for ignition off, so a poll without a fix now
+      counts as standing. The same recording is the first time the HDOP / satellite filter
+      refused fixes on the board (6, all 1 satellite, 14:17:57-14:18:08). 0.2.14 not driven.
     - Host-tested with a simulated drive (`fw/test/test_motion.c`). On the bench only
       calibration and "no false events at rest" are checked: nothing has been driven.
 
