@@ -12,3 +12,4 @@ dependencies.lock
 fw/test/test_parse
 fw/test/test_can
 fw/test/test_motion
+fw/test/test_track

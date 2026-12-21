@@ -208,6 +208,12 @@ static inline bool gx5_parse_cclk(const char *line, long long *utc)
 // cog = course over ground as the modem gives it (ddd.mm), sat = satellites used.
 // Numbers are re-printed, so a leading zero from the modem cannot break the JSON.
 // *utc (if not NULL) gets the fix time (hhmmss.s + ddmmyy), or 0 if implausible.
+// A fix the receiver itself rates poorly is refused: while it settled after a cold start
+// (car 2026-12-15) it gave 5-24 km/h parked, at HDOP 4.0 and later at HDOP 1.7-3.6 on 1
+// satellite. Of 342 fixes that drive, 14 had HDOP >= 4 and 39 fewer than 4 satellites;
+// 3 of those 39 looked good. Tune here.
+#define GX5_FIX_HDOP_MAX 4.0 // refuse at or above
+#define GX5_FIX_SAT_MIN 4    // refuse below
 static inline bool gx5_fix_json(const char *line, char *out, size_t size, long long *utc)
 {
     double v[11];
@@ -221,6 +227,7 @@ static inline bool gx5_fix_json(const char *line, char *out, size_t size, long l
         p += n;
         if (*p != ',' && i < 10) return false;
     }
+    if (v[3] >= GX5_FIX_HDOP_MAX || v[10] < GX5_FIX_SAT_MIN) return false;
     if (utc) {
         long t = (long)v[0], d = (long)v[9];
         int mo = d / 100 % 100, day = d / 10000;

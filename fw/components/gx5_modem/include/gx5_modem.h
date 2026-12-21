@@ -6,7 +6,9 @@
 #include <stddef.h>
 #include "parse.h"
 
-void gx5_modem_start(const char *device_id);
+// ri_wake: this boot is a deep-sleep wake by the modem's RI line. The modem's own words for it
+// are read before anything is sent and reported as {"ev":"modem-wake","urc":"…"} on `event`.
+void gx5_modem_start(const char *device_id, bool ri_wake);
 // Queue a publish to device/<device-id>/<location>/<subtopic>. retain => QoS 1 retained.
 bool gx5_mqtt_publish(const char *subtopic, const char *payload, bool retain);
 // The same on QoS 0, with a position taken just before sending added to the payload
@@ -15,6 +17,12 @@ bool gx5_mqtt_publish_fix(const char *subtopic, const char *payload);
 // Copy the modem's last GNSS fix as a JSON fragment (,"lat":..,"lon":..,"kmh":..,"cog":..,"sat":..)
 // into out; returns its length, 0 if there was no fix at the last look or no room.
 size_t gx5_gnss_fix(char *out, size_t size);
+// Follow the vehicle (ignition on): GPS fixes worth keeping (track.h) are published in
+// batches as {"pts":[[ts,lat,lon,kmh,heading],..]} on `track`. Off: the rest is sent, then nothing.
+// Turns found in the same fixes go to `event`, stamped with where and when they began.
+void gx5_track(bool on);
+// True while the fixes are good enough to see turns (moving, a fix in the last seconds).
+bool gx5_track_turns(void);
 // True while connected to the bootstrap (provisioning) broker.
 bool gx5_mqtt_provisioning(void);
 // Try a new broker now; it is stored only if the connection succeeds.

@@ -29,7 +29,9 @@ menu "GX5s motion wake (MPU-6050)"
         int "Report every turn from this change of heading (degrees, 0 = never)"
         default 30
         help
-            Harsh or not: `turn-left` / `turn-right` events with the angle, the
-            peak acceleration and a position taken at that moment, so the track
-            follows corners. Turns slower than 12 deg/s are not seen.
+            Harsh or not: `turn-left` / `turn-right` events. Taken from the GPS course
+            (track.h): angle, duration, and the time, position and speed where the
+            turn began. Without usable fixes (walking pace, no reception) from the
+            gyro: angle, peak acceleration and the position at its end; turns slower
+            than 12 deg/s are not seen then.
 endmenu

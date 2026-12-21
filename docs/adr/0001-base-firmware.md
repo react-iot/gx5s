@@ -95,6 +95,22 @@ Status: accepted (2026-11-15)
    same 200 ms every 300 s (`BAT_SAMPLE_S`) to refresh it, except during an update:
    in the car (2026-12-06) `bat_mv` stayed at one value for a whole trip. Not yet run
    on hardware; the pause is the condition that silenced the modem below.
+   The reading the feed decision is made on is taken after the last publish, so it was
+   never reported: telemetry after a wake now carries it as `slp_bat` with the decision
+   as `feed` (0.2.8). In the car (2026-12-06/07, hibernate, `bat_min_mv` 3500) `bat_mv`
+   at wake fell to 3367 mV and the cause could not be read from the log.
+   **Parked top-up (0.2.9, 2026-12-08).** The first `slp_bat` from the car was 3520 mV
+   with `feed` 0, and 3362 mV at the wake 54 minutes later: the reading hovers at the
+   threshold, so the LiPo (1100 mAh) stays almost empty. Asleep it supplies ~38 mA
+   (unmodified modem card), a day parked is ~870 mAh, and the TP4056 (R27 2K on PROG,
+   schematic sheet 5: ~580 mA by its datasheet table, not measured) needs ~1.5 h awake
+   to put that back; a 27 minute drive raised it 3362 -> 3657 mV. So with the feed on
+   for the sleep (`bat_min_mv` above the LiPo, e.g. 5000) the charger now stays on
+   too while the LiPo reads below 4100 mV (`BAT_TOPUP_MV`), the supply is above
+   cutoff + hysteresis and the board is below 45 C (`BAT_TOPUP_MAX_DC`; the TP4056
+   TEMP pin is not wired). Each wake decides again; telemetry reports it as `slp_chg`.
+   The expander init at boot stops the charger before the supply is read for PROTECT.
+   Not checked: the supply-rise wake (`wake":"vcc"`) when the charge current tapers.
    The charger stops only after the modem is parked: stopped before the last publish,
    with the LiPo at 3.4 V, the modem went silent (`AT+QMTPUB -> no response`, then
    `modem park timed out`; bench 2026-11-18). The same bench showed the supply reading
@@ -108,11 +124,24 @@ Status: accepted (2026-11-15)
    one) the MCU slept between the modem's `OK` and its `+QMTPUB:`, lost that reply and
    every incoming message, declared the link dead and reconnected, which the broker
    logged as "Duplicate Client ID". With ignition on, CAN's lock hid it.
+   **Deep sleep (0.2.10):** an RI wake used to lose its reason: the URC text follows the
+   120 ms pulse while the MCU is still booting. This BG96 has no `urc/cache` (ERROR, car
+   2026-12-12), so for a registered sleep the pulse is set to 2 s (`RI_SLEEP_MS`); with
+   `urc/delay` the text then comes ~2.6 s after the pulse starts (measured on `+QMTPUB:`).
+   A boot with `wake":"modem"` reads the UART before sending anything and reports
+   `{"ev":"modem-wake","urc":…}`. First real one (car 2026-12-14 10:26): `"urc":"none"`,
+   after an earlier RI wake that spent 180 s without a network and whose text was lost
+   with the RAM. **0.2.11:** each entry is `<unix time> <urc or none>; +CEREG: ..;
+   +QNWINFO: ..; +QCSQ: ..`, asked before `bringup()` changes anything, and kept in RTC
+   memory so a wake that never connects reports on the next connection (entries joined
+   by ` | `, 240 bytes). Cause of these wakes still not known.
 8. **Provisioning.** The broker is not compiled in. Firmware carries only a
    *bootstrap* broker (menuconfig; default `mqtt.reactiot.com.au:1883`, no TLS, so the
    provisioning message and the credentials in it travel unencrypted). Selection each connect: candidate > stored (NVS
    `gx5/broker`) > bootstrap.
    - Device id = factory MAC with the last byte + 3, as `AA:BB:CC:DD:EE:FF`, printed in a startup banner.
+     The modem's IMEI is logged once a boot (`modem imei …`, 0.2.15), before the SIM check: raw
+     modem commands need a broker connection, which a board without a SIM never gets.
    - Bootstrap connects anonymously (no username/password), client id = device id, so
      no credential ships in the firmware. Credentials arrive with the broker message.
    - No stored broker: connect to bootstrap, publish `discovery/<id>`
@@ -358,6 +387,37 @@ Status: accepted (2026-11-15)
       (`gx5_mqtt_publish_fix`), so the track follows corners between the once-a-minute
       telemetry. Bends slower than 12 deg/s are not seen, the position is where the
       turn ended, and turn events are dropped while offline. Not yet driven.
+    - **Track (0.2.11).** One fix a minute (telemetry) drew paths that cut every corner, and
+      that fix was the one read after the previous telemetry, so up to a minute old. With
+      ignition on the modem task now reads a fix every 2 s and keeps it when the heading
+      changed 15°, 200 m passed or 30 s went by (`track.h`, host-tested in
+      `fw/test/test_track.c`); kept points go out in batches on `track`. Thresholds are
+      guesses, not tuned on a drive yet. `GX5_PUB_MAX` 256 -> 320: 0.2.9's `slp_chg` left
+      no room for the position in driving telemetry (car 2026-12-12: 3 of 19 fixes).
+    - **First drive on 0.2.11 (car 2026-12-15, 13 min, 7.3 km):** 74 positions (53 track
+      points, typical gap 9 s, longest 35 s) against 9 and 22 on the same route before.
+      While the receiver settled after a cold start it reported 5-24 km/h parked; two such
+      points went out. **0.2.12:** a fix with HDOP >= 4 or fewer than 4 satellites is
+      refused in `gx5_fix_json` (thresholds from that drive's 342 fixes, see `parse.h`).
+    - **Turns from the GPS course (0.2.13).** The gyro event carries the position where the
+      turn ended, misses bends under 12 deg/s and reads low. With the 2 s fixes the course
+      is summed while it changes at least 4 deg/s one way (`gx5_turn_step`, `track.h`); the
+      event goes out 1-3 s after the turn with time, position and speed at its start, and
+      `dur_s` in place of `mg`. Below 8 km/h the course is noise, so the gyro event is still
+      sent when no moving fix came in the last 6 s (car parks, tunnels, cold start).
+      Replayed over the car's 2026-12-15 recording (68 min): 26 GPS turns of 30 degrees or
+      more; of the gyro's 22, 19 are among them, 2 went to the fallback and 1 fell at the
+      end of the recording. The rate threshold was chosen on the same recording (2 to 6
+      deg/s find the same 22 turns).
+      **Driven 2026-12-18 (two trips, the second recorded, 59 min):** all 16 gyro turns
+      were covered, 15 by a GPS event and 1 by the fallback (no fix, 1 satellite); none was
+      reported twice. Typical delay after the turn 4 s. Two faults, fixed in **0.2.14**:
+      braking straight to a stop, one fix had its course flipped (96 -> 289 -> 114) and a
+      184 degree turn was reported, so a change over 70 deg/s (`GX5_TURN_MAX_DPS`) now
+      counts as a bad fix (fastest real one: 61 deg/s, one case each side); and a turn
+      followed by refused fixes waited 62 s for ignition off, so a poll without a fix now
+      counts as standing. The same recording is the first time the HDOP / satellite filter
+      refused fixes on the board (6, all 1 satellite, 14:17:57-14:18:08). 0.2.14 not driven.
     - Host-tested with a simulated drive (`fw/test/test_motion.c`). On the bench only
       calibration and "no false events at rest" are checked: nothing has been driven.
 
@@ -422,9 +482,11 @@ Status: accepted (2026-11-15)
     was read as a failure. Rollback, same day, with two
     throwaway images: one that could not reach the broker restarted into 0.2.2 after
     180 s awake (`did not connect, back to the previous firmware`); one that called
-    `abort()` at start was replaced by 0.2.2 at the next boot, 1 s later. Not tested:
-    the command as a retained broker message, three failed tries, a power cut during
-    the trial.
+    `abort()` at start was replaced by 0.2.2 at the next boot, 1 s later.
+    Car 2026-12-08, 0.2.6 to 0.2.8 by a retained command, device hibernating: published
+    12:55:48 (+0800), delivered at the next hourly wake (online 13:51:39), `ok` 75 s
+    later, restarted, `confirmed` at 13:52:58; the broker side then cleared the message.
+    Not tested: three failed tries, a power cut during the trial.
     In debug mode the firmware takes raw modem commands on the USB console only:
     `{"at":"AT+QFLDS='UFS'","reply":"+QFLDS:"}` (`'` stands for `"`).
 

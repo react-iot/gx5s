@@ -14,6 +14,7 @@ idf.py build flash monitor
 cc -Icomponents/gx5_proto/include test/test_parse.c -o test/test_parse && test/test_parse   # host checks
 cc -Icomponents/gx5_proto/include test/test_can.c -o test/test_can && test/test_can
 cc -Icomponents/gx5_proto/include test/test_motion.c -lm -o test/test_motion && test/test_motion
+cc -Icomponents/gx5_proto/include test/test_track.c -lm -o test/test_track && test/test_track
 ```
 
 ## Components
@@ -37,17 +38,49 @@ Components do not call each other; only `main` wires them together.
 |---|---|---|
 | `discovery/<mac>` (`<mac>` = device id `AA:BB:CC:DD:EE:FF`, factory MAC + 3) | device → bootstrap broker | `{"id":"<mac>","hw":"<product>","fw":"<ver>","reason":"unprovisioned"}` (or `broker-unreachable`) |
 | `device/<mac>/<loc>/status/connected` | device → broker, retained | `online`, `provisioning`, `sleep`, `hibernate`, `protect`, `offline` (last will) |
-| `device/<mac>/<loc>/event` | device → broker | `{"id","fw","reason":"broker-changed"}` or `broker-change-failed`; driving events `{"ts":…,"ev":"brake","mg":520}` (`accel`, `brake`, `left`, `right`, `harsh`); every turn of 30° or more (`GX5_TURN_DEG`) `{"ts":…,"ev":"turn-left","deg":87,"mg":210,"lat":…,"lon":…}` with a position taken at that moment |
+| `device/<mac>/<loc>/event` | device → broker | one JSON object per event: see [Events](#events) |
 | `device/<mac>/<loc>/telemetry` | device → broker | `{"ts":1794745845,"ign":1,"vcc_mv":12850,"bat_mv":4100,"ext":1,"chg":0,"can":1532,"wake":"timer","up_s":42,"acc":[12,-30,1004],"temp":31.5,"gyro":[0.4,-1.2,0.1],"lat":-33.86785,"lon":151.20732,"kmh":48.6,"cog":113.48,"sat":9}` |
+| `device/<mac>/<loc>/track` | device → broker | ignition on: `{"pts":[[1797045493,-33.86785,151.20732,48,113],…]}`, each point `[ts, lat, lon, km/h, heading°]`. A GPS fix is read every 2 s and kept when the heading has changed 15°, 200 m have passed or 30 s have gone by (`track.h`); up to 7 points a message, sent at least every 30 s. Not stored while offline. A fix with HDOP 4 or more, or fewer than 4 satellites, is not used anywhere (`GX5_FIX_HDOP_MAX`, `GX5_FIX_SAT_MIN` in `parse.h`) |
 | `device/<mac>/<loc>/can` | device → broker | changed CAN values: `{"ts":…,"obd":["7E8 01 0C 1AF8"]}` or `{"ts":…,"j1939":["FEEE 00 8C7DFFFFFFFFFFFF"]}` |
 | `device/<mac>/<loc>/ext` | device → broker | each line received on the external UART (harness SAT pins) |
-| `device/<mac>` and `location/<loc>` | broker → device, QoS 1 | `{"provision":{"pop":"14720943","broker":{"host":"…","port":8883,"user":"…","pass":"…","tls":true},"config":{"location":"0001","can":{"mode":"obd2","bitrate":500000}}}}` provisions; anything else is answered with telemetry |
+| `device/<mac>` and `location/<loc>` | broker → device, QoS 1 | one JSON object per message: see [Commands](#commands) |
 
 `bat_mv` is the LiPo at rest: it is read only while the charger is off, so during charging
-(`chg` 1) it holds the last value from before.
+(`chg` 1) it holds the last value from before. After a deep-sleep wake telemetry also carries
+`"slp_bat":3520,"feed":0,"slp_chg":0`: the LiPo reading taken just before that sleep (charger
+stopped 200 ms earlier), whether the harness feed was left on for it (`slp_bat` below
+`bat_min_mv`) and whether the charger was left on too (parked top-up: feed on, LiPo below
+4100 mV, supply above cutoff + hysteresis, board below 45 °C).
 
 `<loc>` is the location id: `0000` until provisioning sets `config.location` (1-9 of
 `A-Z a-z 0-9 _ -`). A command sent to `location/<loc>` reaches every device at that location.
+
+## Commands
+
+A command is one JSON object. It comes in three ways:
+
+- **MQTT** on `device/<mac>` (this device) or `location/<loc>` (every device at that location).
+- **USB console** (115200 baud), one object per line, handled like a message from the broker.
+  The chip may be in light sleep when the first character arrives and loses it: send an
+  empty line first. Typing keeps it awake for 10 s at a time.
+- **`discovery/<mac>`** on the bootstrap broker: only the `config` command, below.
+
+| Command | What it does | Section |
+|---|---|---|
+| `{"cmd":"config","location":"0001","user":"…","pass":"…"}` | gives an unprovisioned device its location and broker login; `discovery/<mac>` only | [Provisioning](#the-config-command) |
+| `{"provision":{"pop":"…","broker":{…},"config":{…}}}` | moves the device to another broker and/or sets location and vehicle profile; needs the device's PIN | [Provisioning](#provisioning) |
+| `{"cmd":"ota","version":"1.4.2"}` | firmware update | [Firmware update](#firmware-update-and-clock) |
+| `{"set":{…}}` | per-board settings; `{"set":{}}` prints them | [Device settings](#device-settings) |
+| `{"vcc_cal":{…}}` | supply calibration | [Supply calibration](#supply-calibration) |
+| `{"debug":true}` | debug mode on or off | [Debug mode](#debug-mode) |
+| `{"at":"AT+…","reply":"+…"}` | one command to the modem; USB console and debug mode only | [Debug mode](#debug-mode) |
+| `{"vehicle":…}` `{"pid":…}` `{"sig":…}` `{"can":…}` `{"profile":"clear"}` | vehicle profile | [CAN](#can) |
+| `{"ext":"text"}` | sends one line out of the external UART | |
+| anything else | answered with a telemetry message | |
+
+There is no reply message to a command. The result shows as a console line (`settings: …`,
+`debug mode on`, `can: profile`, …), as an [event](#events) where one is listed, or in the
+device's behaviour.
 
 ## Provisioning
 
@@ -61,11 +94,27 @@ nothing and publishes `provision-rejected`. The same message on the production b
 device again. After `GX5_PROVISION_AFTER_FAILS` failed connects it checks
 back with the bootstrap broker. `idf.py erase-flash` returns a device to unprovisioned.
 
-On the React IoT broker the login comes on the announcement topic instead: the device
-subscribes `discovery/<mac>` and takes
-`{"cmd":"config","location":"0001","user":"<mac>","pass":"<secret>"}`, then reconnects to the
-same broker with that username and password. Until then it publishes nothing but the
-announcement.
+### The `config` command
+
+On the React IoT broker the login comes on the announcement topic instead. An unprovisioned
+device subscribes `discovery/<mac>` and waits for:
+
+```json
+{"cmd":"config","location":"0001","user":"<mac>","pass":"<secret>"}
+```
+
+| Field | Meaning |
+|---|---|
+| `cmd` | `"config"` |
+| `location` | location id, 1-9 of `A-Z a-z 0-9 _ -`; becomes `<loc>` in every topic |
+| `user`, `pass` | MQTT username and password for the same broker; both must be non-empty |
+
+All four are required; a message missing one is ignored (the device's own announcement
+arrives on the same topic and is ignored the same way). On a good one the console shows
+`login received, location 0001`, the device stores the location and reconnects to the same
+broker with that username and password. Until then it publishes nothing but the
+announcement. The command is taken only on `discovery/<mac>`: sent to `device/<mac>` or the
+USB console it is treated as unknown and answered with telemetry.
 
 ## Firmware update and clock
 
@@ -118,12 +167,62 @@ console) and kept across reboots; the menuconfig values are only the defaults.
 
 ## Debug mode
 
-`{"debug":true}` (MQTT or USB; kept across reboots, `false` turns it off) adds `dbg`
-lines to the console: every modem command and reply, CAN frames sent, one received
-frame per CAN id every 5 s, completed answers, what is published on `can`, the
-ignition rule's decisions, supply and battery every 5 s, and which wake sources are
-armed before each sleep. Use it to work out what a vehicle's bus carries; leave it off
-otherwise, the console traffic costs power.
+`{"debug":true}` turns it on, `{"debug":false}` off (MQTT or USB console). It is kept across
+reboots and the console confirms with `debug mode on` / `debug mode off`. Leave it off unless
+you are working on the device: the console traffic costs power.
+
+It adds these lines to the console (most are marked `dbg`):
+
+| Lines | What they show |
+|---|---|
+| `modem: > AT+…` / `modem: < …` | every modem command and reply line. Lines that carry credentials or message content (`QMTCONN`, `QICSGP`, `QMTRECV`) are cut to the command name |
+| `can: dbg tx …`, `dbg rx …` | CAN frames sent; one received frame per CAN id every 5 s |
+| `can: dbg answer from … complete`, `gx5: dbg can {…}` | completed answers and what is published on `can` |
+| `can: dbg ignition rule …` | the ignition rule's decisions |
+| `gx5: dbg vcc=… bat=… chg=… low=… ign=… can=…` | supply, battery, charger, low-supply count, ignition and CAN frame count, every 5 s |
+| `gx5: dbg wake sources: …`, `dbg supply watch: …`, `dbg CAN wake: …` | which wake sources are armed before each sleep |
+| `gx5: dbg ignition off and connected: sleep in … s` | when the device will sleep |
+| `gx5: dbg usb line, N characters` | a line arrived on the USB console |
+
+**Modem commands from the console.** In debug mode the USB console (not MQTT) also takes
+
+```json
+{"at":"AT+QFLDS='UFS'","reply":"+QFLDS:"}
+```
+
+- `at`: the command; write `'` where the command needs `"`.
+- `reply` (optional): the line prefix to wait for; without it the command just has to
+  return `OK`.
+- `data` (optional): text sent when the modem prompts for it (e.g. the URL after `AT+QHTTPURL`).
+
+The answer is one console line, `modem: at AT+… -> ok +QFLDS: …` (or `failed`). The command
+is queued for the modem task, which runs it only while the device is connected to a
+broker: on a board that is offline (no SIM, not provisioned) nothing happens.
+
+## Events
+
+Everything on `device/<mac>/<loc>/event`. `ts` is UTC Unix time (0 if the clock is not set yet).
+
+| Event | Example | When |
+|---|---|---|
+| `ign-on`, `ign-off` | `{"ts":1795509648,"ev":"ign-on"}` | ignition changed (source: `vehicle.ign`, see [CAN](#can)) |
+| `trip-start`, `trip-end` | `{"ts":…,"ev":"trip-end","dur_s":2352,"odo_km":78901,"fuel_l":9.0,"run_s":2940}` | 6 s after `ign-on`, and at `ign-off`; `dur_s` since ignition on, then the profile's trip signals (see [CAN](#can)) |
+| `vin` | `{"ts":…,"ev":"vin","vin":"…","was":"…","changed":true}` | first ignition on after a power loss, if the profile names a VIN request |
+| `turn-left`, `turn-right` (GPS) | `{"ts":…,"ev":"turn-left","deg":87,"dur_s":5,"lat":…,"lon":…,"kmh":30.1}` | every turn of `GX5_TURN_DEG` (30°) or more, from the GPS course; `ts`, position and speed are where the turn began |
+| `turn-left`, `turn-right` (gyro) | `{"ts":…,"ev":"turn-right","deg":74,"mg":210}` | the same turn from the gyro, only while there are no usable GPS fixes; `mg` is the peak acceleration in the turn, `ts` is its end, and the last fix (`lat`, `lon`, … as in telemetry) is added if there is one |
+| `accel`, `brake` | `{"ts":…,"ev":"brake","mg":520}` | harsh acceleration or braking: at least `GX5_HARSH_ACCEL_MG` / `GX5_HARSH_BRAKE_MG` for 0.3 s |
+| `left`, `right` | `{"ts":…,"ev":"left","mg":450}` | harsh turn: at least `GX5_HARSH_TURN_MG` sideways |
+| `harsh` | `{"ts":…,"ev":"harsh","mg":480}` | harsh straight-line event before the device has learned which way is forward (it learns from turns) |
+| `modem-wake` | `{"ts":…,"ev":"modem-wake","urc":"1797215159 none; +CEREG: 0,1; +QNWINFO: 'CAT-M1','50501','LTE BAND 28',9410; +QCSQ: 'CAT-M1',-70,-98,150,-12"}` | after a wake by the modem: when it woke, what the modem said to cause it (`none` if nothing came within 3.5 s), then registration, cell and signal at that moment (`"` shown as `'`). A wake that never got online is reported on the next connection, entries joined by ` \| ` |
+| `ota` | `{"ev":"ota","version":"1.4.2","result":"ok"}` | firmware update: `ok` when written (the device restarts), `confirmed` once the new firmware has reached a broker, otherwise the reason it failed (`download-failed`, `bad-size`, `url-rejected`, …) |
+| `broker-changed`, `broker-change-failed` | `{"id":"<mac>","fw":"0.2.15","reason":"broker-changed"}` | after a provisioning message with a new broker: it connected and was stored, or it did not and the old one stays |
+| `provision-rejected` | `{"reason":"provision-rejected"}` | a provisioning message with a wrong or missing PIN |
+
+The last three carry `reason` instead of `ev`.
+
+`ign-on`, `ign-off`, `trip-*`, `vin` and `ota … confirmed` wait for the broker: up to four
+are held in memory (the oldest gives way), and any still waiting when the device goes to
+sleep are stored with the offline telemetry and arrive on the `telemetry` topic.
 
 ## CAN
 
@@ -169,7 +268,7 @@ ignition on it asks again, stores the answer and publishes
 `{"ev":"vin","vin":"..","was":"..","changed":true}` on `event`. It needs the `on`
 state to be in a mode that transmits.
 
-**Ignition and trip events** go out on `event`, queued until the broker is reachable:
+**Ignition and trip events** go out on `event` (all events: [Events](#events)), queued until the broker is reachable:
 
 ```json
 {"ts":1795509648,"ev":"ign-on"}

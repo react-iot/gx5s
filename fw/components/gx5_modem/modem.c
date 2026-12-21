@@ -19,6 +19,7 @@
 #include "nvs.h"
 #include "gx5.h"
 #include "gx5_modem.h"
+#include "track.h"
 
 #define UART     UART_NUM_1
 // +QMTDISC: once took longer than 5 s on the bench (2026-11-17). Giving up early
@@ -179,11 +180,59 @@ static bool at(const char *cmd, const char *expect, char *out, const char *paylo
     return ok;
 }
 
+// Asleep with the modem registered, the RI pulse is this long, and "urc/delay" holds the
+// URC text until the pulse ends: time for the MCU to boot from deep sleep and read why the
+// modem woke it. This BG96 has no AT+QCFG="urc/cache" (ERROR, car 2026-12-12). With 2000
+// its +QMTPUB: came 2.6 s after OK, against 0.2 s with the 120 ms pulse used while online.
+#define RI_SLEEP_MS 2000
+#define RI_SLACK_MS 1500 // read this much past the pulse: boot time and modem lateness, not measured apart
+// Reported once as {"ev":"modem-wake"} on the next connection. In RTC memory: a wake that
+// never connects (car 2026-12-14: 180 s without a network, then asleep) still reports, and
+// a second wake before then is added after " | ".
+static RTC_DATA_ATTR char s_wake_urc[240];
+
+static void wake_note(char *line, const char *sep)
+{
+    for (char *p = line; *p; p++) if (*p == '"' || *p == '\\' || *p < ' ') *p = '\''; // goes into JSON
+    strlcat(s_wake_urc, sep, sizeof s_wake_urc);
+    strlcat(s_wake_urc, line, sizeof s_wake_urc);
+}
+
 static bool sync_at(int tries)
 {
     while (tries-- && !(s_stop && s_abortable))
         if (at("AT", NULL, NULL, NULL, 500)) return true;
     return false;
+}
+
+// Woken from deep sleep by RI: collect what the modem says before any command goes out,
+// then how it stands with the network (registration, cell, signal) before bringup() changes
+// anything. One entry: "<unix time> <urc or none>; +CEREG: ..; +QNWINFO: ..; +QCSQ: ..".
+// ponytail: the tick count stands in for "time since RI rose" (it starts at boot, a few
+// hundred ms later); a timestamp from the wake stub if this ever misses.
+static void wake_urc(void)
+{
+    static const char *const ask[][2] = {{"AT+CEREG?", "+CEREG:"}, {"AT+QNWINFO", "+QNWINFO:"}, {"AT+QCSQ", "+QCSQ:"}};
+    char line[LINE_LEN];
+    bool said = false;
+    TickType_t end = pdMS_TO_TICKS(RI_SLEEP_MS + RI_SLACK_MS);
+
+    snprintf(line, sizeof line, "%lld", (long long)time(NULL));
+    wake_note(line, s_wake_urc[0] ? " | " : "");
+    size_t from = strlen(s_wake_urc);
+    esp_pm_lock_acquire(s_awake);
+    while (read_line(line, sizeof line, end)) {
+        wake_note(line, said ? "; " : " ");
+        said = true;
+        TickType_t more = xTaskGetTickCount() + pdMS_TO_TICKS(300); // the rest of a multi-line URC
+        if (more < end) end = more;
+    }
+    if (!said) strlcat(s_wake_urc, " none", sizeof s_wake_urc);
+    if (sync_at(6))
+        for (size_t i = 0; i < sizeof ask / sizeof ask[0]; i++)
+            if (at(ask[i][0], ask[i][1], line, NULL, 2000)) wake_note(line, "; ");
+    esp_pm_lock_release(s_awake);
+    ESP_LOGW(TAG, "woken by the modem:%s", s_wake_urc + from);
 }
 
 static bool bringup(void)
@@ -198,6 +247,11 @@ static bool bringup(void)
         if (!sync_at(40)) return false;
     }
     AT("ATE0");
+    static bool said; // once a boot, and before the SIM is asked for: a board without one still tells
+    if (!said && at("AT+GSN", "", line, NULL, 2000)) { // the reply has no prefix: any line
+        ESP_LOGI(TAG, "modem imei %s", line);
+        said = true;
+    }
     AT("AT+QSCLK=0");
     at("AT+CFUN=1", NULL, NULL, NULL, 15000); // radio back on after a radio-off sleep
     AT("AT+QGPSCFG=\"autogps\",0"); // GNSS starts only when asked (GX5sV2 stored auto-start in the modem)
@@ -298,6 +352,11 @@ static bool mqtt_connect(const gx5_broker_t *b)
     return at(cmd, "+QMTSUB:", line, NULL, 15000) && sscanf(line, "+QMTSUB: %*d,%*d,%d", &result) == 1 && result == 0;
 }
 
+static volatile bool s_track; // ignition on: follow the vehicle (track_poll)
+static volatile TickType_t s_moved = -pdMS_TO_TICKS(60000); // last fix with a usable course
+void gx5_track(bool on) { s_track = on; }
+bool gx5_track_turns(void) { return s_track && xTaskGetTickCount() - s_moved < pdMS_TO_TICKS(6000); } // 3 polls
+
 #ifdef CONFIG_GX5_GNSS
 static char s_fix[128]; // ,"lat":..,"lon":..,"kmh":..,"cog":..,"sat":..   ("" = no fix at the last look)
 static portMUX_TYPE s_fix_mux = portMUX_INITIALIZER_UNLOCKED;
@@ -312,7 +371,7 @@ static void refresh_fix(void)
         fix[0] = '\0';
         at("AT+QGPS?", "+QGPS:", line, NULL, 2000); // 1 = receiver running, just no fix yet
     }
-    ESP_LOGI(TAG, "gnss %s", fix[0] ? fix + 1 : line[0] ? line : "no answer");
+    if (!s_track) ESP_LOGI(TAG, "gnss %s", fix[0] ? fix + 1 : line[0] ? line : "no answer"); // not every 2 s
     // GPS time sets the clocks only when it is more than GPS_TIME_AHEAD_S ahead of them: a fix
     // cached across modem sleep carries its old time, and a second of jitter is not worth an
     // RTC write. Network time (sync_time) sets them unconditionally.
@@ -363,6 +422,75 @@ static void publish(const char *topic, const msg_t *m)
     if (!at(cmd, "+QMTPUB:", NULL, m->data, 15000)) s_connected = false; // reconnect
     if (strstr(topic, "/telemetry")) refresh_fix();                    // for the next one
 }
+
+// ── Track ───────────────────────────────────────────────────────────────────
+// Ignition on: a fix every TRACK_POLL_MS, the ones worth keeping (track.h) batched into
+// {"pts":[[ts,lat,lon,kmh,heading],..]} on `track`. A batch goes out when it is full or
+// its first point is TRACK_FLUSH_S old, and when tracking stops.
+// ponytail: points are not stored while offline; the minute telemetry still is.
+#define TRACK_POLL_MS 2000
+#define TRACK_FLUSH_S 30
+
+#ifdef CONFIG_GX5_GNSS
+// Every turn (track.h), with the time, position and speed where it began.
+static void track_turn(const gx5_pt_t *p)
+{
+    static gx5_turns_t turns;
+    static msg_t ev = {.type = M_PUB};
+    gx5_turn_t t;
+    char topic[96];
+    if (!gx5_turn_step(&turns, p, CONFIG_GX5_TURN_DEG, &t)) return;
+    snprintf(ev.data, sizeof ev.data, "{\"ts\":%lld,\"ev\":\"turn-%s\",\"deg\":%.0f,\"dur_s\":%lld,\"lat\":%.5f,\"lon\":%.5f,\"kmh\":%.1f}",
+             t.start.ts, t.deg > 0 ? "right" : "left", fabsf(t.deg), t.end.ts - t.start.ts, t.start.lat, t.start.lon, t.start.kmh);
+    full_topic(topic, sizeof topic, "event");
+    publish(topic, &ev);
+}
+
+static void track_poll(void)
+{
+    static msg_t buf = {.type = M_PUB};
+    static gx5_pt_t last;
+    static long long first;
+    char topic[96], fix[sizeof s_fix], pt[64];
+    gx5_pt_t p = {.ts = time(NULL)};
+    bool flush = !s_track && buf.data[0];
+
+    if (s_track && !s_provisioning) {
+        refresh_fix(); // also keeps the position in the next telemetry fresh
+        bool have = p.ts > 1700000000 && gx5_gnss_fix(fix, sizeof fix)
+            && sscanf(fix, ",\"lat\":%lf,\"lon\":%lf,\"kmh\":%f,\"cog\":%f", &p.lat, &p.lon, &p.kmh, &p.cog) == 4;
+        if (!have) p.kmh = 0; // no fix: counts as standing, so a finished turn is not held back
+        else if (p.kmh >= GX5_TRK_MIN_KMH) s_moved = xTaskGetTickCount();
+        track_turn(&p);
+        if (have && gx5_trk_keep(&last, &p)) {
+            int n = snprintf(pt, sizeof pt, "[%lld,%.5f,%.5f,%.0f,%.0f]", p.ts, p.lat, p.lon, p.kmh, gx5_cog_deg(p.cog));
+            if (buf.data[0] && strlen(buf.data) + n + 4 > sizeof buf.data) { // no room for ",<pt>]}"
+                strlcat(buf.data, "]}", sizeof buf.data);
+                full_topic(topic, sizeof topic, "track");
+                publish(topic, &buf);
+                buf.data[0] = '\0';
+            }
+            if (!buf.data[0]) first = p.ts;
+            strlcat(buf.data, buf.data[0] ? "," : "{\"pts\":[", sizeof buf.data);
+            strlcat(buf.data, pt, sizeof buf.data);
+            last = p;
+        }
+        flush = buf.data[0] && p.ts - first >= TRACK_FLUSH_S;
+    }
+    if (!s_track) {
+        last.ts = 0; // the next drive starts with its first fix
+        track_turn(NULL);
+    }
+    if (flush) {
+        strlcat(buf.data, "]}", sizeof buf.data);
+        full_topic(topic, sizeof topic, "track");
+        publish(topic, &buf);
+        buf.data[0] = '\0';
+    }
+}
+#else
+static void track_poll(void) {}
+#endif
 
 // ── OTA ─────────────────────────────────────────────────────────────────────
 // The modem downloads the image into its own file system (AT+QHTTPGET +
@@ -469,13 +597,19 @@ static void serve(void)
 {
     msg_t m;
     char line[LINE_LEN];
-    bool held = false;
+    bool held = false, tracked = false;
+    TickType_t polled = 0;
 
     gpio_intr_enable(GX5_PIN_GSM_INT);
     while (s_connected) {
-        int w = wait_any(&m, held ? pdMS_TO_TICKS(3000) : portMAX_DELAY);
-        if (!w) { // 3 s quiet: allow light sleep again
-            esp_pm_lock_release(s_awake);
+        int w = wait_any(&m, s_track || tracked ? pdMS_TO_TICKS(TRACK_POLL_MS) : held ? pdMS_TO_TICKS(3000) : portMAX_DELAY);
+        if ((s_track || tracked) && xTaskGetTickCount() - polled >= pdMS_TO_TICKS(TRACK_POLL_MS)) {
+            track_poll(); // once more after tracking stops: the last points go out
+            tracked = s_track;
+            polled = xTaskGetTickCount();
+        }
+        if (!w) { // quiet (3 s, or one track poll): allow light sleep again
+            if (held) esp_pm_lock_release(s_awake);
             held = false;
             gpio_intr_enable(GX5_PIN_GSM_INT);
             continue;
@@ -552,6 +686,9 @@ static void park(void)
         // runs awake all through the sleep (bench 2026-11-19: LiPo flat in 5.5 h).
         AT("AT+QCFG=\"ledmode\",1"); // net LED off while the radio is off; the default mode blinks it every 2 s all through the sleep
         if (!at("AT+CFUN=0", NULL, NULL, NULL, 15000)) ESP_LOGE(TAG, "modem radio not off"); // deregisters
+    } else { // registered: RI may wake us from deep sleep, so make the pulse outlast the boot (wake_urc)
+        AT("AT+QCFG=\"urc/ri/other\",\"pulse\"," STR(RI_SLEEP_MS) ",1"); // bringup() sets 120 again
+        AT("AT+QCFG=\"urc/ri/smsincoming\",\"pulse\"," STR(RI_SLEEP_MS));
     }
     AT("AT+QSCLK=1"); // modem sleeps when idle; registered unless the radio is off
     uart_wait_tx_done(UART, pdMS_TO_TICKS(200));
@@ -594,6 +731,8 @@ static void modem_task(void *arg)
     msg_t m;
     int backoff_s = 5;
     const char *note = NULL; // reported on the next connection
+
+    if (arg) wake_urc();
 
     for (;;) {
         bool cand = s_have_cand, retry_now = false;
@@ -650,6 +789,14 @@ static void modem_task(void *arg)
                 if (note) announce(note);
                 else if (s_provisioning) announce(why_here());
                 note = NULL;
+                if (s_wake_urc[0] && !s_provisioning) { // the bootstrap broker takes discovery/<id> only
+                    msg_t e = {.type = M_PUB};
+                    char topic[96];
+                    snprintf(e.data, sizeof e.data, "{\"ts\":%lld,\"ev\":\"modem-wake\",\"urc\":\"%s\"}", (long long)time(NULL), s_wake_urc);
+                    full_topic(topic, sizeof topic, "event");
+                    publish(topic, &e);
+                    s_wake_urc[0] = '\0';
+                }
                 esp_event_post(GX5_EVENT, GX5_EV_MQTT_CONNECTED, NULL, 0, portMAX_DELAY);
                 serve();
                 s_connected = false;
@@ -746,7 +893,7 @@ void gx5_modem_stop(bool power_off)
     if (!xSemaphoreTake(s_parked, pdMS_TO_TICKS(20000))) ESP_LOGE(TAG, "modem park timed out");
 }
 
-void gx5_modem_start(const char *device_id)
+void gx5_modem_start(const char *device_id, bool ri_wake)
 {
     s_id = device_id;
     load_broker();
@@ -776,5 +923,5 @@ void gx5_modem_start(const char *device_id)
     gpio_isr_handler_add(GX5_PIN_GSM_INT, ri_isr, NULL);
     gpio_intr_disable(GX5_PIN_GSM_INT);
 
-    xTaskCreate(modem_task, "modem", 8192, NULL, 10, NULL);
+    xTaskCreate(modem_task, "modem", 8192, (void *)(uintptr_t)ri_wake, 10, NULL);
 }
