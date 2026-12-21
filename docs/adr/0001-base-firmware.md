@@ -140,6 +140,8 @@ Status: accepted (2026-11-15)
    provisioning message and the credentials in it travel unencrypted). Selection each connect: candidate > stored (NVS
    `gx5/broker`) > bootstrap.
    - Device id = factory MAC with the last byte + 3, as `AA:BB:CC:DD:EE:FF`, printed in a startup banner.
+     The modem's IMEI is logged once a boot (`modem imei …`, 0.2.15), before the SIM check: raw
+     modem commands need a broker connection, which a board without a SIM never gets.
    - Bootstrap connects anonymously (no username/password), client id = device id, so
      no credential ships in the firmware. Credentials arrive with the broker message.
    - No stored broker: connect to bootstrap, publish `discovery/<id>`

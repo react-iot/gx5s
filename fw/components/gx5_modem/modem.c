@@ -247,6 +247,11 @@ static bool bringup(void)
         if (!sync_at(40)) return false;
     }
     AT("ATE0");
+    static bool said; // once a boot, and before the SIM is asked for: a board without one still tells
+    if (!said && at("AT+GSN", "", line, NULL, 2000)) { // the reply has no prefix: any line
+        ESP_LOGI(TAG, "modem imei %s", line);
+        said = true;
+    }
     AT("AT+QSCLK=0");
     at("AT+CFUN=1", NULL, NULL, NULL, 15000); // radio back on after a radio-off sleep
     AT("AT+QGPSCFG=\"autogps\",0"); // GNSS starts only when asked (GX5sV2 stored auto-start in the modem)
