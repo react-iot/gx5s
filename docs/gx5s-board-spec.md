@@ -48,24 +48,11 @@ ESP32-S SPI → optional flash
 
 ### 3.1 External wire harness: U7
 
-The harness is labelled **Molex 2x6 Micro-fit 3.0**. The schematic labels the connector pins as follows:
+The harness connector is a **Molex Micro-Fit 3.0, 2 × 6** carrying the supply, ignition
+sense, CAN, UART, I2C, a wake input and the 5 V rail. The pin map, pin table and electrical
+notes are in [`wiring.md`](wiring.md).
 
-| Harness pin | Signal | Direction/use |
-|---:|---|---|
-| 1 | GND (INPUT) | External ground |
-| 2 | VCC/PWR (INPUT) | External 9~36V Power |
-| 3 | GND | 5V GND Reference |
-| 4 | 5V0 | 5V Power Rail |
-| 5 | INT | MCU Interupt (3V3) |
-| 6 | Voltage Detection | 5~36V Power Detection |
-| 7 | CAN -Low | CAN Bus 2.0B Low |
-| 8 |  | CAN Bus 2.0B HIGH |
-| 9 | UART RX | UART RX (3V3 |
-| 10 | Unlabelled in schematic | Requires hardware review |
-| 11 | UART-TX | Serial output to satellite/GNSS device |
-| 12 | I2C-SDA | I2C data |
-
-The power sheet also labels the incoming external-input nets `VCC-IN` and `GND-IN`; the exact connector-to-harness pin mapping should be confirmed from the assembled connector and wiring harness drawing.
+![GX5s harness connector pin map](assets/gx5s-harness-pinout.svg)
 
 ### 3.2 USB-C service connector: USB1
 

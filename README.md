@@ -32,11 +32,23 @@ Documentation and bench tools for the **GX5s Logger Development Board** (board v
 - MPU-6050 motion sensor, PCF8563 RTC, TCA9555 GPIO expander
 - LiPo charging, status LEDs
 
+## Harness connector
+
+<p align="center">
+  <a href="docs/wiring.md">
+    <img src="docs/assets/gx5s-harness-pinout.svg" alt="GX5s harness connector pin map: 12 pins with signal and voltage limit" width="760">
+  </a>
+</p>
+
+Always check the pin assignment before connecting: the wrong voltage on a pin may cause damage.
+Pin table and electrical notes: [`docs/wiring.md`](docs/wiring.md).
+
 ## Repository layout
 
 | Path | Contents |
 |---|---|
 | [`docs/gx5s-board-spec.md`](docs/gx5s-board-spec.md) | Full board specification: interfaces, pinouts, buses, open items |
+| [`docs/wiring.md`](docs/wiring.md) | Harness connector pin map, pin table and electrical notes |
 | [`docs/components/`](docs/components/) | Per-component notes (ESP32 module, flash, RTC, IMU, GPIO expander, modem, USB) |
 | [`docs/references/`](docs/references/) | Component datasheets |
 | [`fw/`](fw/) | Base firmware (ESP-IDF 6.x), documented in [`fw/README.md`](fw/README.md) |
