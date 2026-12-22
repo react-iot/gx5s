@@ -1,0 +1,48 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1140 1046" width="1140" height="1046" font-family="Helvetica, Arial, sans-serif" role="img" aria-labelledby="t d">
+<title id="t">GX5s OBD-II Connector Pin Map</title>
+<desc id="d">OBD-II vehicle socket seen from the front: pin 16 to harness 7 VCC, pin 4 to harness 1 GND, pin 6 to harness 10 CANH, pin 14 to harness 4 CANL.</desc>
+<rect width="1140" height="1046" fill="#fff"/>
+<rect x="40" y="36" width="330" height="76" rx="14" fill="#0f8b8d"/>
+<text x="205" y="92" font-size="56" font-weight="800" fill="#fff" text-anchor="middle">GX5s</text>
+<text x="392" y="70" font-size="28" font-weight="700" fill="#222">OBD-II Connector Pin Map</text>
+<text x="392" y="100" font-size="18" fill="#666">SAE J1962, 16 pin · to the GX5s harness connector</text>
+<rect x="40" y="126" width="1060" height="46" rx="8" fill="#fff4cc" stroke="#d98a00" stroke-width="2"/>
+<path d="M72 136 L88 163 L56 163 Z" fill="#d98a00"/><rect x="70.5" y="144" width="3" height="10" fill="#fff"/><circle cx="72" cy="158.5" r="1.8" fill="#fff"/>
+<text x="102" y="155" font-size="18" fill="#5c3b00"><tspan font-weight="800">WARNING</tspan>  Always check the pin assignment before connecting. The wrong voltage on a pin may cause damage.</text>
+<path d="M188.0 508 L952.0 508 L906.0 696 L234.0 696 Z" fill="#1d1d1f" stroke="#1d1d1f" stroke-width="20" stroke-linejoin="round"/>
+<rect x="208.0" y="523" width="80" height="74" rx="9" fill="#c9ced3" stroke="#fff" stroke-width="1.5"/><text x="248.0" y="569" font-size="27" font-weight="800" fill="#444" text-anchor="middle">1</text>
+<rect x="300.0" y="523" width="80" height="74" rx="9" fill="#c9ced3" stroke="#fff" stroke-width="1.5"/><text x="340.0" y="569" font-size="27" font-weight="800" fill="#444" text-anchor="middle">2</text>
+<rect x="392.0" y="523" width="80" height="74" rx="9" fill="#c9ced3" stroke="#fff" stroke-width="1.5"/><text x="432.0" y="569" font-size="27" font-weight="800" fill="#444" text-anchor="middle">3</text>
+<rect x="484.0" y="523" width="80" height="74" rx="9" fill="#111111" stroke="#fff" stroke-width="1.5"/><text x="524.0" y="557" font-size="27" font-weight="800" fill="#fff" text-anchor="middle">4</text><text x="524.0" y="581" font-size="16" font-weight="600" fill="#fff" text-anchor="middle">GND</text>
+<rect x="505.0" y="198" width="38" height="154" rx="19.0" fill="#0f8b8d" stroke="#fff" stroke-width="2.5"/><text transform="translate(518.0 259.0) rotate(90)" font-size="16" font-weight="600" fill="#fff" text-anchor="middle">Harness 1</text>
+<rect x="505.0" y="328" width="38" height="134" rx="19.0" fill="#111111" stroke="#fff" stroke-width="2.5"/><text transform="translate(518.0 379.0) rotate(90)" font-size="16" font-weight="600" fill="#fff" text-anchor="middle">GND</text>
+<rect x="505.0" y="438" width="38" height="48" rx="19.0" fill="#1877f2" stroke="#fff" stroke-width="2.5"/><text transform="translate(518.0 462.0) rotate(90)" font-size="16" font-weight="600" fill="#fff" text-anchor="middle">4</text>
+<rect x="576.0" y="523" width="80" height="74" rx="9" fill="#c9ced3" stroke="#fff" stroke-width="1.5"/><text x="616.0" y="569" font-size="27" font-weight="800" fill="#444" text-anchor="middle">5</text>
+<rect x="668.0" y="523" width="80" height="74" rx="9" fill="#0a9d58" stroke="#fff" stroke-width="1.5"/><text x="708.0" y="557" font-size="27" font-weight="800" fill="#fff" text-anchor="middle">6</text><text x="708.0" y="581" font-size="16" font-weight="600" fill="#fff" text-anchor="middle">CANH</text>
+<rect x="689.0" y="198" width="38" height="154" rx="19.0" fill="#0f8b8d" stroke="#fff" stroke-width="2.5"/><text transform="translate(702.0 259.0) rotate(90)" font-size="16" font-weight="600" fill="#fff" text-anchor="middle">Harness 10</text>
+<rect x="689.0" y="328" width="38" height="134" rx="19.0" fill="#0a9d58" stroke="#fff" stroke-width="2.5"/><text transform="translate(702.0 379.0) rotate(90)" font-size="16" font-weight="600" fill="#fff" text-anchor="middle">CANH</text>
+<rect x="689.0" y="438" width="38" height="48" rx="19.0" fill="#1877f2" stroke="#fff" stroke-width="2.5"/><text transform="translate(702.0 462.0) rotate(90)" font-size="16" font-weight="600" fill="#fff" text-anchor="middle">6</text>
+<rect x="760.0" y="523" width="80" height="74" rx="9" fill="#c9ced3" stroke="#fff" stroke-width="1.5"/><text x="800.0" y="569" font-size="27" font-weight="800" fill="#444" text-anchor="middle">7</text>
+<rect x="852.0" y="523" width="80" height="74" rx="9" fill="#c9ced3" stroke="#fff" stroke-width="1.5"/><text x="892.0" y="569" font-size="27" font-weight="800" fill="#444" text-anchor="middle">8</text>
+<rect x="236.0" y="607" width="80" height="74" rx="9" fill="#c9ced3" stroke="#fff" stroke-width="1.5"/><text x="276.0" y="653" font-size="27" font-weight="800" fill="#444" text-anchor="middle">9</text>
+<rect x="320.0" y="607" width="80" height="74" rx="9" fill="#c9ced3" stroke="#fff" stroke-width="1.5"/><text x="360.0" y="653" font-size="27" font-weight="800" fill="#444" text-anchor="middle">10</text>
+<rect x="404.0" y="607" width="80" height="74" rx="9" fill="#c9ced3" stroke="#fff" stroke-width="1.5"/><text x="444.0" y="653" font-size="27" font-weight="800" fill="#444" text-anchor="middle">11</text>
+<rect x="488.0" y="607" width="80" height="74" rx="9" fill="#c9ced3" stroke="#fff" stroke-width="1.5"/><text x="528.0" y="653" font-size="27" font-weight="800" fill="#444" text-anchor="middle">12</text>
+<rect x="572.0" y="607" width="80" height="74" rx="9" fill="#c9ced3" stroke="#fff" stroke-width="1.5"/><text x="612.0" y="653" font-size="27" font-weight="800" fill="#444" text-anchor="middle">13</text>
+<rect x="656.0" y="607" width="80" height="74" rx="9" fill="#0a9d58" stroke="#fff" stroke-width="1.5"/><text x="696.0" y="641" font-size="27" font-weight="800" fill="#fff" text-anchor="middle">14</text><text x="696.0" y="665" font-size="16" font-weight="600" fill="#fff" text-anchor="middle">CANL</text>
+<rect x="677.0" y="852" width="38" height="154" rx="19.0" fill="#0f8b8d" stroke="#fff" stroke-width="2.5"/><text transform="translate(690.0 945.0) rotate(90)" font-size="16" font-weight="600" fill="#fff" text-anchor="middle">Harness 4</text>
+<rect x="677.0" y="742" width="38" height="134" rx="19.0" fill="#0a9d58" stroke="#fff" stroke-width="2.5"/><text transform="translate(690.0 825.0) rotate(90)" font-size="16" font-weight="600" fill="#fff" text-anchor="middle">CANL</text>
+<rect x="677.0" y="718" width="38" height="48" rx="19.0" fill="#1877f2" stroke="#fff" stroke-width="2.5"/><text transform="translate(690.0 742.0) rotate(90)" font-size="16" font-weight="600" fill="#fff" text-anchor="middle">14</text>
+<rect x="740.0" y="607" width="80" height="74" rx="9" fill="#c9ced3" stroke="#fff" stroke-width="1.5"/><text x="780.0" y="653" font-size="27" font-weight="800" fill="#444" text-anchor="middle">15</text>
+<rect x="824.0" y="607" width="80" height="74" rx="9" fill="#ffd400" stroke="#fff" stroke-width="1.5"/><text x="864.0" y="641" font-size="27" font-weight="800" fill="#222" text-anchor="middle">16</text><text x="864.0" y="665" font-size="16" font-weight="600" fill="#222" text-anchor="middle">VCC</text>
+<rect x="845.0" y="852" width="38" height="154" rx="19.0" fill="#0f8b8d" stroke="#fff" stroke-width="2.5"/><text transform="translate(858.0 945.0) rotate(90)" font-size="16" font-weight="600" fill="#fff" text-anchor="middle">Harness 7</text>
+<rect x="845.0" y="742" width="38" height="134" rx="19.0" fill="#ffd400" stroke="#fff" stroke-width="2.5"/><text transform="translate(858.0 825.0) rotate(90)" font-size="16" font-weight="600" fill="#222" text-anchor="middle">VCC</text>
+<rect x="845.0" y="718" width="38" height="48" rx="19.0" fill="#1877f2" stroke="#fff" stroke-width="2.5"/><text transform="translate(858.0 742.0) rotate(90)" font-size="16" font-weight="600" fill="#fff" text-anchor="middle">16</text>
+<text x="162.0" y="467.0" font-size="13" font-weight="700" fill="#888" text-anchor="end">OBD-II PIN</text>
+<text x="162.0" y="388.0" font-size="13" font-weight="700" fill="#888" text-anchor="end">SIGNAL</text>
+<text x="162.0" y="268.0" font-size="13" font-weight="700" fill="#888" text-anchor="end">HARNESS PIN</text>
+<text x="162.0" y="747.0" font-size="13" font-weight="700" fill="#888" text-anchor="end">OBD-II PIN</text>
+<text x="162.0" y="826.0" font-size="13" font-weight="700" fill="#888" text-anchor="end">SIGNAL</text>
+<text x="162.0" y="946.0" font-size="13" font-weight="700" fill="#888" text-anchor="end">HARNESS PIN</text>
+<text x="982.0" y="590" font-size="19" font-weight="700" fill="#222">Vehicle socket,</text><text x="982.0" y="614" font-size="19" font-weight="700" fill="#222">front view</text><text x="982.0" y="638" font-size="14" fill="#666">wide row up</text><text x="158.0" y="600" font-size="14" fill="#666" text-anchor="end">grey pins:</text><text x="158.0" y="620" font-size="14" fill="#666" text-anchor="end">not connected</text>
+</svg>

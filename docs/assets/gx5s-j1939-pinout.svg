@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1140 810" width="1140" height="810" font-family="Helvetica, Arial, sans-serif" role="img" aria-labelledby="t d">
+<title id="t">GX5s J1939 Connector Pin Map</title>
+<desc id="d">J1939 9 pin Deutsch cable plug seen from its mating face: B to harness 7 VCC, A to harness 1 GND, C to harness 10 CANH, D to harness 4 CANL.</desc>
+<rect width="1140" height="810" fill="#fff"/>
+<rect x="40" y="36" width="330" height="76" rx="14" fill="#0f8b8d"/>
+<text x="205" y="92" font-size="56" font-weight="800" fill="#fff" text-anchor="middle">GX5s</text>
+<text x="392" y="70" font-size="28" font-weight="700" fill="#222">J1939 Connector Pin Map</text>
+<text x="392" y="100" font-size="18" fill="#666">9 pin Deutsch HD10 (SAE J1939-13) · to the GX5s harness connector</text>
+<rect x="40" y="126" width="1060" height="46" rx="8" fill="#fff4cc" stroke="#d98a00" stroke-width="2"/>
+<path d="M72 136 L88 163 L56 163 Z" fill="#d98a00"/><rect x="70.5" y="144" width="3" height="10" fill="#fff"/><circle cx="72" cy="158.5" r="1.8" fill="#fff"/>
+<text x="102" y="155" font-size="18" fill="#5c3b00"><tspan font-weight="800">WARNING</tspan>  Always check the pin assignment before connecting. The wrong voltage on a pin may cause damage.</text>
+<circle cx="400" cy="470" r="236" fill="#1d1d1f"/><circle cx="400" cy="470" r="202" fill="#3a3a3c"/><circle cx="400" cy="470" r="196" fill="#f1f2f4"/>
+<circle cx="400.0" cy="268.0" r="13" fill="#3a3a3c"/>
+<circle cx="574.9" cy="571.0" r="13" fill="#3a3a3c"/>
+<circle cx="225.1" cy="571.0" r="13" fill="#3a3a3c"/>
+<circle cx="400.0" cy="470.0" r="34" fill="#111111" stroke="#fff" stroke-width="2"/><text x="400.0" y="479.0" font-size="26" font-weight="800" fill="#fff" text-anchor="middle">A</text>
+<circle cx="250.0" cy="470.0" r="34" fill="#ffd400" stroke="#fff" stroke-width="2"/><text x="250.0" y="479.0" font-size="26" font-weight="800" fill="#222" text-anchor="middle">B</text>
+<circle cx="325.8" cy="395.8" r="26" fill="#0a9d58" stroke="#fff" stroke-width="2"/><text x="325.8" y="404.8" font-size="26" font-weight="800" fill="#fff" text-anchor="middle">C</text>
+<circle cx="400.0" cy="320.0" r="34" fill="#0a9d58" stroke="#fff" stroke-width="2"/><text x="400.0" y="329.0" font-size="26" font-weight="800" fill="#fff" text-anchor="middle">D</text>
+<circle cx="506.1" cy="363.9" r="34" fill="#c9ced3" stroke="#fff" stroke-width="2"/><text x="506.1" y="372.9" font-size="26" font-weight="800" fill="#444" text-anchor="middle">E</text>
+<circle cx="550.0" cy="470.0" r="34" fill="#c9ced3" stroke="#fff" stroke-width="2"/><text x="550.0" y="479.0" font-size="26" font-weight="800" fill="#444" text-anchor="middle">F</text>
+<circle cx="506.1" cy="576.1" r="34" fill="#c9ced3" stroke="#fff" stroke-width="2"/><text x="506.1" y="585.1" font-size="26" font-weight="800" fill="#444" text-anchor="middle">G</text>
+<circle cx="400.0" cy="620.0" r="34" fill="#c9ced3" stroke="#fff" stroke-width="2"/><text x="400.0" y="629.0" font-size="26" font-weight="800" fill="#444" text-anchor="middle">H</text>
+<circle cx="325.8" cy="544.2" r="26" fill="#c9ced3" stroke="#fff" stroke-width="2"/><text x="325.8" y="553.2" font-size="26" font-weight="800" fill="#444" text-anchor="middle">J</text>
+<text x="400" y="746" font-size="19" font-weight="700" fill="#222" text-anchor="middle">Cable plug, mating face</text><text x="400" y="770" font-size="14" fill="#666" text-anchor="middle">the vehicle socket is the mirror image · grey pins: not connected</text>
+<text x="720" y="304" font-size="13" font-weight="700" fill="#888">J1939 PIN</text>
+<text x="816" y="304" font-size="13" font-weight="700" fill="#888">SIGNAL</text>
+<text x="906" y="304" font-size="13" font-weight="700" fill="#888">HARNESS PIN</text>
+<rect x="882" y="318" width="160" height="40" rx="20" fill="#0f8b8d" stroke="#fff" stroke-width="2.5"/><text x="972.0" y="344" font-size="17" font-weight="600" fill="#fff" text-anchor="middle">Harness 7</text>
+<rect x="766" y="318" width="140" height="40" rx="20" fill="#ffd400" stroke="#fff" stroke-width="2.5"/><text x="846.0" y="344" font-size="17" font-weight="600" fill="#222" text-anchor="middle">VCC</text>
+<rect x="720" y="318" width="70" height="40" rx="20" fill="#1877f2" stroke="#fff" stroke-width="2.5"/><text x="755.0" y="344" font-size="17" font-weight="600" fill="#fff" text-anchor="middle">B</text>
+<rect x="882" y="384" width="160" height="40" rx="20" fill="#0f8b8d" stroke="#fff" stroke-width="2.5"/><text x="972.0" y="410" font-size="17" font-weight="600" fill="#fff" text-anchor="middle">Harness 1</text>
+<rect x="766" y="384" width="140" height="40" rx="20" fill="#111111" stroke="#fff" stroke-width="2.5"/><text x="846.0" y="410" font-size="17" font-weight="600" fill="#fff" text-anchor="middle">GND</text>
+<rect x="720" y="384" width="70" height="40" rx="20" fill="#1877f2" stroke="#fff" stroke-width="2.5"/><text x="755.0" y="410" font-size="17" font-weight="600" fill="#fff" text-anchor="middle">A</text>
+<rect x="882" y="450" width="160" height="40" rx="20" fill="#0f8b8d" stroke="#fff" stroke-width="2.5"/><text x="972.0" y="476" font-size="17" font-weight="600" fill="#fff" text-anchor="middle">Harness 10</text>
+<rect x="766" y="450" width="140" height="40" rx="20" fill="#0a9d58" stroke="#fff" stroke-width="2.5"/><text x="846.0" y="476" font-size="17" font-weight="600" fill="#fff" text-anchor="middle">CANH</text>
+<rect x="720" y="450" width="70" height="40" rx="20" fill="#1877f2" stroke="#fff" stroke-width="2.5"/><text x="755.0" y="476" font-size="17" font-weight="600" fill="#fff" text-anchor="middle">C</text>
+<rect x="882" y="516" width="160" height="40" rx="20" fill="#0f8b8d" stroke="#fff" stroke-width="2.5"/><text x="972.0" y="542" font-size="17" font-weight="600" fill="#fff" text-anchor="middle">Harness 4</text>
+<rect x="766" y="516" width="140" height="40" rx="20" fill="#0a9d58" stroke="#fff" stroke-width="2.5"/><text x="846.0" y="542" font-size="17" font-weight="600" fill="#fff" text-anchor="middle">CANL</text>
+<rect x="720" y="516" width="70" height="40" rx="20" fill="#1877f2" stroke="#fff" stroke-width="2.5"/><text x="755.0" y="542" font-size="17" font-weight="600" fill="#fff" text-anchor="middle">D</text>
+</svg>
